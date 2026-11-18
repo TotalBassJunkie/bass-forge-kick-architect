@@ -326,6 +326,18 @@ void SlotCard::paintBand (juce::Graphics& g, juce::Rectangle<int> area) const
 
 void SlotCard::paintKnobs (juce::Graphics& g) const
 {
+    // Auf der Detailseite stehen vier Regler in derselben Breite. Die
+    // Beschriftung wird dort kleiner und enger gesetzt, damit "TRIM START"
+    // nicht abgeschnitten wird.
+    auto visibleKnobs = 0;
+
+    for (const auto& knob : knobs)
+        if (knob.slider != nullptr && knob.slider->isVisible())
+            ++visibleKnobs;
+
+    const auto captionFont = visibleKnobs >= 4 ? ui::theme::trackedFont (6.8f, 0.06f)
+                                              : ui::theme::trackedFont (7.8f, 0.14f);
+
     for (const auto& knob : knobs)
     {
         if (knob.desc == nullptr || knob.area.isEmpty() || knob.slider == nullptr)
@@ -336,11 +348,13 @@ void SlotCard::paintKnobs (juce::Graphics& g) const
 
         auto cell = knob.area;
 
-        // Beschriftung oben
-        g.setFont (ui::theme::trackedFont (7.8f, 0.14f));
+        // Beschriftung oben. Bei vier Reglern ist die Zelle schmal ("TRIM
+        // START" passt dann nicht in voller Breite), deshalb wird die Schrift
+        // eingepasst statt in die Nachbarzelle zu laufen.
+        g.setFont (captionFont);
         g.setColour (ui::theme::inkFaint);
-        g.drawText (knob.desc->displayName.toUpperCase(), cell.removeFromTop (11),
-                    juce::Justification::centred, false);
+        g.drawFittedText (knob.desc->displayName.toUpperCase(), cell.removeFromTop (11),
+                          juce::Justification::centred, 1, 0.85f);
 
         // Wert unten - im Display-Schnitt, damit die Zahl zuerst ins Auge faellt.
         auto valueRow = cell.removeFromBottom (14);
