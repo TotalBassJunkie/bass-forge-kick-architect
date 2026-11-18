@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "library/ChaosEngine.h"
+#include "ui/IconButton.h"
 
 namespace bfka
 {
@@ -16,9 +17,17 @@ class StyleModel;
 class UserStyles;
 
 /**
- * Linke Style-Sidebar der KICK-Seite (Ticket B-82).
- * Zeigt Factory-Styles (StyleModel) und eigene Styles (UserStyles),
- * dazu FREE BUILD, ROLL, CHAOS-Schalter und den Roll-Zaehler.
+ * Linke Leiste der KICK-Seite (Ticket B-82, neu gestaltet in B-160).
+ *
+ * Sie ist der Startpunkt der Arbeit: oben das Wuerfeln (RANDOMIZE), darunter
+ * die vier CHAOS-Bereiche, dann die Stil-Liste (FREE BUILD + Factory + eigene)
+ * und unten "+ ADD STYLE".
+ *
+ * Vorher lagen ROLL, ADD STYLE und die CHAOS-Knoepfe als gleich grosse,
+ * gleich helle Bloecke uebereinander, und die Liste war ohne Modell leer. Jetzt
+ * gibt es eine klare Rangfolge: eine Hauptaktion (RANDOMIZE), eine
+ * Einstellungsgruppe (CHAOS) und eine Liste, die den Rest der Hoehe bekommt.
+ *
  * Breite 210 px; nur Message-Thread.
  */
 class StyleSidebar final : public juce::Component
@@ -59,18 +68,24 @@ public:
 private:
     class StyleListModel;
     std::unique_ptr<StyleListModel> listModel;
-    juce::ListBox        list { "Styles", nullptr };
-    juce::TextButton     rollButton   { "ROLL" };
-    juce::TextButton     addStyleButton { "+ ADD STYLE" };
-    juce::TextButton     chaosPitch   { "PITCH" };
-    juce::TextButton     chaosStretch { "STRETCH" };
-    juce::TextButton     chaosChain   { "CHAIN" };
-    juce::TextButton     chaosModules { "MODULES" };
+
+    juce::ListBox    list { "Styles", nullptr };
+
+    /** Hinweis unter FREE BUILD, solange keine Factory-Styles geladen sind. */
+    juce::Label      emptyHint;
+    ui::IconButton       randomizeButton { ui::icons::Glyph::dice, "RANDOMIZE", ui::IconButton::Style::filled };
+    juce::TextButton addStyleButton  { "+ ADD STYLE" };
+    juce::TextButton chaosPitch   { "PITCH" };
+    juce::TextButton chaosStretch { "STRETCH" };
+    juce::TextButton chaosChain   { "CHAIN" };
+    juce::TextButton chaosModules { "MODULES" };
+
     std::vector<juce::String> styleIds, styleNames;
     juce::String activeId;
-    juce::Colour accentColour { 0xffe0663a };
+    juce::Colour accentColour { 0xffc4362a };
     int rollCounter = 0;
     ChaosFlags chaosFlags;
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (StyleSidebar)
 };
 

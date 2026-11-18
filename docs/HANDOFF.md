@@ -11,6 +11,43 @@ nicht geschätzt.
 
 ---
 
+## 0 · Stand der Oberfläche (B-160, 2026-11-18)
+
+Die Oberfläche wurde komplett auf das Brand Kit der Website umgestellt und neu
+gebaut. Verbindliche Beschreibung: **`docs/specs/ui-brand.md`** (Farben,
+Schriften, Logo, Layout, LookAndFeel). Kurzfassung:
+
+* **Brand**: warmes Schwarz `#0b0908`, Crimson `#c4362a`, harte 2-px-Kanten,
+  Labels in Grossbuchstaben mit Sperrsatz. Schriften **Archivo** + **Bebas
+  Neue**, beide eingebettet (`resources/fonts/`). Logo eingebettet
+  (`resources/brand/`) und in der Kopfleiste sowie als Wasserzeichen sichtbar.
+* **Neu gebaut**: `BrandLookAndFeel`, `Icons`, `IconButton`, `UiPainting`,
+  `PluginEditor` (Kopfleiste, Preset-Leiste, Fusszeile), `KickPage`
+  (Transport, grosser Visualiser, 6x2-Raster), `SlotCard` (Rollenband, zwei
+  Reglerseiten), `StyleSidebar`, `FxPage` (Kettenliste, Auswahlmenue).
+* **Fenster**: frei skalierbar, Standard 1.280x840, Grenzen 1.100x700 bis
+  2.400x1.600. `UiScaler` bleibt ungenutzt im Baum (seine Tests laufen weiter).
+* **Gates**: Debug und Release gruen, 533 Testfaelle / 540.929 Assertions.
+
+**Was an der Oberflaeche noch offen ist** (bewusst, nicht vergessen):
+
+1. **Overlays** (LIBRARY, PRESETS, SETUP, ADD PART) erben Tokens und
+   LookAndFeel, sind aber nicht neu aufgebaut. Sie wirken gebrandet, nicht
+   gestaltet. Naechster sinnvoller Schritt: gemeinsame Dialog-Chrome mit
+   Kopfzeile, Titel und Schliessen-Knopf, dann je Overlay eine Inhaltsrunde.
+2. **Modul-Editoren** (`src/ui/editors/*`): benutzen die Tokens, haben aber
+   keine Gestaltungsrunde bekommen (Achsen, Kurven, Griffe, Beschriftungen).
+3. **Style-Liste ist leer**, solange kein `genres.json` im Content-Root liegt.
+   Die Leiste zeigt das jetzt als Hinweis; die ROLL-Regeln sind weiterhin nicht
+   an die Library gebunden (Abschnitt 4 dieser Datei).
+4. **Per-Slot-RANDOMIZE** (wie in der Referenz) fehlt, weil der
+   `RandomizerEngine` noch nicht pro Slot aufgerufen werden kann.
+
+Die Punkte 1–4 sind reine Oberflaechenarbeit und brauchen keinen Eingriff in
+die Engine.
+
+---
+
 ## 1 · Das Wichtigste in fünf Sätzen
 
 1. Das Plugin **baut, startet und klingt**: KICK-Seite mit 12 Slots, FX-Rack mit

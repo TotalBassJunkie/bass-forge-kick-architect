@@ -4,6 +4,8 @@
 
 #include <memory>
 
+#include "ui/IconButton.h"
+
 namespace bfka
 {
 
@@ -14,17 +16,23 @@ class OverlayHost;
 class Prefs;
 class PresetManager;
 
+namespace ui { class BrandLookAndFeel; }
+
 /**
- * Editor des Plugins.
+ * Editor des Plugins (Ticket B-160: Neubau der Oberflaeche).
  *
- * Zwei Seiten, umschaltbar im Kopf:
- *  - **KICK** (ab B-83/B-84/B-86): Transport, Visualiser und zwoelf Slot-Karten
- *    (siehe `KickPage`).
- *  - **FX** (ab B-90): Rack mit Karten, Struktur-Editoren und Modulparametern.
+ * Aufbau:
+ *  - **Kopfleiste** (64 px): Logo-Kachel, Wortmarke, Seiten-Tabs (KICK/FX),
+ *    Preset-Leiste mit Zurueck/Weiter und einen Satz gleichbleibender
+ *    Zielknoepfe (LIBRARY, PRESETS, GEAR).
+ *  - **Inhalt**: `KickPage` oder `FxPage`, je nach Tab.
+ *  - **Fusszeile** (26 px): Markenzeile links, Version und letzte MIDI-Note
+ *    rechts.
  *
- * Der Editor haelt nur den Rahmen (Titel, Versionszeile, Seitenumschalter) und
- * reicht die Flaeche an die Seiten weiter. Zustand lesen und schreiben die
- * Seiten selbst beim Prozessor.
+ * Die Kopfleiste ist der einzige Ort, an dem Navigation passiert - vorher lagen
+ * Seiten-Tabs, Overlay-Knoepfe und Statuszeile ohne Hierarchie nebeneinander.
+ *
+ * Der Editor haelt nur den Rahmen; Zustand lesen und schreiben die Seiten.
  */
 class PluginEditor final : public juce::AudioProcessorEditor,
                            private juce::Timer
@@ -55,25 +63,45 @@ public:
     /** Oeffnet den Preset-Manager (B-102). */
     void openPresetManager();
 
+    /** Designmasse des Editors (Fenster-Resize bleibt in diesem Bereich). */
+    static constexpr int kDefaultWidth  = 1280;
+    static constexpr int kDefaultHeight = 840;
+    static constexpr int kMinWidth      = 1100;
+    static constexpr int kMinHeight     = 700;
+
 private:
     void timerCallback() override;
 
     void showPage (bool showFxPage);
-    void resizedTabButtons();
+    void layoutHeader();
+
+    /** Preset-Leiste: Name links, Zurueck/Weiter/Speichern rechts. */
+    void refreshPresetStrip();
+    void stepPreset (int delta);
 
     PluginProcessor& proc;
 
-    juce::Label titleLabel;
-    juce::Label versionLabel;
-    juce::Label noteLabel;
+    /** Anzeige der Kopfleiste (in resized() berechnet, in paint() benutzt). */
+    juce::Rectangle<int> headerArea;
+    juce::Rectangle<int> logoTileArea;
+    juce::Rectangle<int> wordmarkArea;
+    juce::Rectangle<int> contentArea;
+    juce::Rectangle<int> footerArea;
 
     juce::TextButton kickTabButton { "KICK" };
     juce::TextButton fxTabButton   { "FX" };
 
-    /** Kopf-Knoepfe fuer die Overlays (B-100/B-101/B-102). */
-    juce::TextButton libraryButton { "LIBRARY" };
-    juce::TextButton gearButton    { "GEAR" };
-    juce::TextButton presetsButton { "PRESETS" };
+    ui::IconButton libraryButton { ui::icons::Glyph::library, "LIBRARY" };
+    ui::IconButton gearButton    { ui::icons::Glyph::gear, "SETUP" };
+    ui::IconButton presetsButton { ui::icons::Glyph::folder, "PRESETS" };
+
+    /** Preset-Leiste in der Mitte der Kopfzeile. */
+    ui::IconButton previousPresetButton { ui::icons::Glyph::chevronLeft };
+    ui::IconButton nextPresetButton     { ui::icons::Glyph::chevronRight };
+    ui::IconButton presetNameButton     { ui::icons::Glyph::chevronDown };
+
+    juce::Label noteLabel;
+    juce::Label versionLabel;
 
     std::unique_ptr<KickPage> kickPageComponent;
     std::unique_ptr<FxPage>   fxPageComponent;
@@ -83,7 +111,16 @@ private:
     std::unique_ptr<Prefs>         prefs;
     std::unique_ptr<PresetManager> presetManager;
 
+    /** Index in der Preset-Liste (-1: kein Preset geladen). */
+    int presetIndex = -1;
+
+    /** Zuletzt angezeigter Preset-Name (Aenderungserkennung im Timer). */
+    juce::String lastShownPresetName;
+
     bool fxPageVisible = false;
+
+    /** Der LookAndFeel gehoert dem Prozess; der Editor haengt ihn nur ein. */
+    ui::BrandLookAndFeel* lookAndFeel = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PluginEditor)
 };

@@ -3,6 +3,7 @@
 #include "core/PresetIO.h"
 #include "fx/FxFactory.h"
 #include "plugin/PluginProcessor.h"
+#include "ui/UiPainting.h"
 #include "ui/UiTheme.h"
 
 namespace bfka
@@ -73,7 +74,7 @@ FxPage::FxPage (PluginProcessor& processor)
     slotAButton.onClick = [this] { recallOrStoreComparison (0); };
     slotBButton.onClick = [this] { recallOrStoreComparison (1); };
 
-    styleToolbarButton (demoButton, ui::theme::accent.withAlpha (0.25f), ui::theme::text);
+    styleToolbarButton (demoButton, ui::theme::accentDeep, ui::theme::ink);
     demoButton.onClick = [this]
     {
         // Baut die Demokette (Multiband + optional Convolver + Dynamic EQ) und
@@ -104,19 +105,12 @@ FxPage::FxPage (PluginProcessor& processor)
     loadModuleButton.onClick = [this] { chooseLoadModulePreset(); };
     addAndMakeVisible (loadModuleButton);
 
-    // `+ ADD MODULE`: ein Knopf je registriertem Modultyp.
-    for (int i = 0; i < kNumFxTypes; ++i)
-    {
-        const auto type = (FxType) i;
-
-        if (! FxFactory::get().isRegistered (type))
-            continue;
-
-        auto* button = addButtons.add (new juce::TextButton ("+ " + fxDisplayName (type)));
-        styleToolbarButton (*button, ui::theme::panelAlt, ui::theme::text);
-        button->onClick = [this, type] { addModule (type); };
-        addAndMakeVisible (*button);
-    }
+    // `+ ADD MODULE` als ein Knopf mit Auswahlmenue. Zwoelf gestapelte
+    // Einzelknoepfe haben die halbe Seitenleiste belegt und die Kette
+    // verdeckt; im Menue bleibt die Liste aller Typen trotzdem vollstaendig.
+    addModuleButton.setTooltip ("Modul an die Kette anhaengen");
+    addModuleButton.onClick = [this] { showAddModuleMenu(); };
+    addAndMakeVisible (addModuleButton);
 
     updateToolbarLook();
     syncFromProcessor();
@@ -505,118 +499,170 @@ juce::Rectangle<int> FxPage::chainListArea() const
     return listArea;
 }
 
+void FxPage::showAddModuleMenu()
+{
+    juce::PopupMenu menu;
+    std::vector<FxType> offered;
+
+    for (int i = 0; i < kNumFxTypes; ++i)
+    {
+        const auto type = (FxType) i;
+
+        if (! FxFactory::get().isRegistered (type))
+            continue;
+
+        offered.push_back (type);
+        menu.addItem ((int) offered.size(), fxDisplayName (type));
+    }
+
+    if (offered.empty())
+        return;
+
+    menu.showMenuAsync (juce::PopupMenu::Options()
+                            .withTargetComponent (&addModuleButton)
+                            .withMinimumWidth (180),
+                        [this, offered] (int result)
+                        {
+                            if (result <= 0 || result > (int) offered.size())
+                                return;
+
+                            addModule (offered[(size_t) result - 1]);
+                        });
+}
+
 void FxPage::resizedSidebar()
 {
-    // Die Modulliste hat 12 Eintraege; die "+ ADD MODULE"-Knoepfe brauchen
-    // deshalb einen eigenen, kompakteren Rhythmus als die Leiste oben.
-    constexpr int kAddButtonHeight = 20;
-    constexpr int kAddButtonGap    = 2;
-    constexpr int kLabelHeight     = 14;
-    constexpr int kStatusHeight    = 26;
+    constexpr int kLabelHeight  = 14;
+    constexpr int kStatusHeight = 30;
 
-    const int buttonCount  = addButtons.size();
-    const int addHeight    = buttonCount * (kAddButtonHeight + kAddButtonGap);
-    const int moduleHeight = 2 * (kButtonHeight + kButtonGap);
+    const int contentTop = sidebarBounds.getY() + 30;
+    const int left       = sidebarBounds.getX() + 10;
+    const int width      = sidebarBounds.getWidth() - 20;
 
-    const int contentTop = sidebarBounds.getY() + 26;
-    const int left       = sidebarBounds.getX() + 8;
-    const int width      = sidebarBounds.getWidth() - 16;
-
-    int bottom = sidebarBounds.getBottom() - 8;
+    int bottom = sidebarBounds.getBottom() - 10;
 
     // unten: "+ ADD MODULE"
-    addArea      = { left, bottom - addHeight, width, addHeight };
+    addArea      = { left, bottom - kButtonHeight, width, kButtonHeight };
     addLabelArea = { left, addArea.getY() - kLabelHeight, width, kLabelHeight };
-    bottom       = addLabelArea.getY() - 4;
+    bottom       = addLabelArea.getY() - 6;
 
     // darueber: Modul-Presets (SAVE/LOAD)
-    modulePresetArea = { left, bottom - moduleHeight, width, moduleHeight };
+    modulePresetArea = { left, bottom - kButtonHeight, width, kButtonHeight };
     moduleLabelArea  = { left, modulePresetArea.getY() - kLabelHeight, width, kLabelHeight };
-    bottom           = moduleLabelArea.getY() - 4;
+    bottom           = moduleLabelArea.getY() - 6;
 
     // darueber: Statuszeile der Preset-Aktionen
     statusArea = { left, bottom - kStatusHeight, width, kStatusHeight };
-    bottom     = statusArea.getY() - 4;
+    bottom     = statusArea.getY() - 6;
 
     listArea = { left, contentTop, width, juce::jmax (0, bottom - contentTop) };
 
-    int y = addArea.getY();
+    addModuleButton.setBounds (addArea);
 
-    for (auto* button : addButtons)
-    {
-        button->setBounds (addArea.getX(), y, addArea.getWidth(), kAddButtonHeight);
-        y += kAddButtonHeight + kAddButtonGap;
-    }
+    // Modul-Presets nebeneinander: zwei Aktionen gleicher Rangordnung.
+    const auto halfWidth = (modulePresetArea.getWidth() - 6) / 2;
 
     saveModuleButton.setBounds (modulePresetArea.getX(), modulePresetArea.getY(),
-                                modulePresetArea.getWidth(), kButtonHeight);
-    loadModuleButton.setBounds (modulePresetArea.getX(),
-                                modulePresetArea.getY() + kButtonHeight + kButtonGap,
-                                modulePresetArea.getWidth(), kButtonHeight);
+                                halfWidth, kButtonHeight);
+    loadModuleButton.setBounds (modulePresetArea.getX() + halfWidth + 6,
+                                modulePresetArea.getY(), halfWidth, kButtonHeight);
 }
 
 void FxPage::paintSidebar (juce::Graphics& g)
 {
-    ui::theme::paintPanel (g, sidebarBounds.toFloat(), ui::theme::panel, 8.0f);
+    // Gleiche Leiste wie auf der KICK-Seite: eine Stufe heller als die Seite,
+    // Haarlinie rechts, Grossbuchstaben-Ueberschrift mit Sperrsatz.
+    const auto bounds = sidebarBounds.toFloat();
+
+    g.setColour (ui::theme::surfaceAlt);
+    g.fillRoundedRectangle (bounds, ui::theme::radius);
+
+    g.setColour (ui::theme::hairline);
+    g.drawRoundedRectangle (bounds.reduced (0.5f), ui::theme::radius, 1.0f);
+
+    auto header = sidebarBounds.withHeight (30).reduced (10, 8);
 
     g.setFont (ui::theme::sectionFont());
-    g.setColour (ui::theme::textDim);
-    g.drawText ("FX CHAIN", sidebarBounds.withHeight (26).reduced (10, 6),
-                juce::Justification::centredLeft, false);
+    g.setColour (ui::theme::inkDim);
+    g.drawText ("FX CHAIN", header, juce::Justification::centredLeft, false);
+
+    g.setFont (ui::theme::microFont());
+    g.setColour (ui::theme::inkFaint);
+    g.drawText (juce::String (model.size()) + " MODULE", header,
+                juce::Justification::centredRight, false);
 
     auto list = chainListArea();
 
     if (model.size() == 0)
     {
-        g.setFont (ui::theme::bodyFont());
-        g.setColour (ui::theme::textDim);
-        g.drawFittedText ("Leer - unten ein Modul hinzufuegen.",
-                          list.reduced (10, 6), juce::Justification::topLeft, 3);
-        return;
+        g.setFont (ui::theme::bodyAt (11.0f));
+        g.setColour (ui::theme::inkFaint);
+        g.drawFittedText ("Die Kette ist leer.\nUnten ein Modul anhaengen.",
+                          list.reduced (2, 2), juce::Justification::topLeft, 3);
     }
-
-    for (int i = 0; i < model.size(); ++i)
+    else
     {
-        auto row = list.removeFromTop (kRowHeight);
-
-        if (i == selectedSlot)
+        for (int i = 0; i < model.size(); ++i)
         {
-            g.setColour (ui::theme::accent.withAlpha (0.22f));
-            g.fillRoundedRectangle (row.reduced (4, 1).toFloat(), 4.0f);
-        }
+            auto row = list.removeFromTop (kRowHeight);
 
-        const auto* moduleState = model.module (i);
+            if (row.getY() >= chainListArea().getBottom())
+                break;
 
-        if (moduleState == nullptr)
-            continue;
+            const auto selected = (i == selectedSlot);
+            const auto rowArea  = row.reduced (0, 1);
 
-        const auto parsed = fxTypeFromString (moduleState->type);
-        const auto name = parsed.has_value() ? fxDisplayName (*parsed) : moduleState->type;
+            if (selected)
+            {
+                g.setColour (ui::theme::surfaceRaised);
+                g.fillRoundedRectangle (rowArea.toFloat(), ui::theme::radius);
 
-        g.setFont (ui::theme::bodyFont());
-        g.setColour (moduleState->enabled ? ui::theme::text : ui::theme::textDim);
-        g.drawText (juce::String (i + 1) + ".  " + name, row.reduced (10, 1),
-                    juce::Justification::centredLeft, true);
+                g.setColour (ui::theme::accent);
+                g.fillRect (rowArea.withWidth (2).toFloat());
+            }
 
-        if (! moduleState->enabled)
-        {
-            g.setColour (ui::theme::textDim);
-            g.drawText ("off", row.reduced (10, 1), juce::Justification::centredRight, false);
+            const auto* moduleState = model.module (i);
+
+            if (moduleState == nullptr)
+                continue;
+
+            const auto parsed = fxTypeFromString (moduleState->type);
+            const auto name = parsed.has_value() ? fxDisplayName (*parsed) : moduleState->type;
+
+            // Platz-Nummer klein links, Name danach - wie in der Kettenliste
+            // eines Racks.
+            auto number = rowArea.withTrimmedRight (rowArea.getWidth() - 18);
+
+            g.setFont (ui::theme::microFont());
+            g.setColour (selected ? ui::theme::accentText : ui::theme::inkFaint);
+            g.drawText (juce::String (i + 1), number, juce::Justification::centred, false);
+
+            auto nameArea = rowArea.withTrimmedLeft (20).withTrimmedRight (34);
+
+            g.setFont (ui::theme::labelAt (11.0f));
+            g.setColour (moduleState->enabled ? ui::theme::ink : ui::theme::inkFaint);
+            g.drawText (name, nameArea, juce::Justification::centredLeft, true);
+
+            if (! moduleState->enabled)
+            {
+                g.setFont (ui::theme::microFont());
+                g.setColour (ui::theme::inkFaint);
+                g.drawText ("OFF", rowArea.withTrimmedLeft (rowArea.getWidth() - 34),
+                            juce::Justification::centredRight, false);
+            }
         }
     }
 
+    // Gruppenlabels der beiden unteren Bloecke
     g.setFont (ui::theme::sectionFont());
-    g.setColour (ui::theme::textDim);
-    g.drawText ("+ ADD MODULE", addLabelArea, juce::Justification::centredLeft, false);
-
-    // Modul-Preset-Knoepfe: Beschriftung steht darueber.
+    g.setColour (ui::theme::inkFaint);
     g.drawText ("MODULE PRESET", moduleLabelArea, juce::Justification::centredLeft, false);
 
     // Statuszeile der Preset-Aktionen (zwei Zeilen, gekuerzt).
     if (statusText.isNotEmpty())
     {
-        g.setFont (ui::theme::smallFont());
-        g.setColour (statusIsError ? ui::theme::error : ui::theme::textDim);
+        g.setFont (ui::theme::bodyAt (10.5f));
+        g.setColour (statusIsError ? ui::theme::error : ui::theme::inkDim);
         g.drawFittedText (statusText, statusArea, juce::Justification::topLeft, 2);
     }
 }
@@ -639,51 +685,96 @@ void FxPage::paint (juce::Graphics& g)
 {
     g.fillAll (ui::theme::background);
 
-    // Toolbar
-    auto toolbar = getLocalBounds().removeFromTop (28);
-    g.setFont (ui::theme::sectionFont());
-    g.setColour (ui::theme::textDim);
-    g.drawText ("FX RACK", toolbar.reduced (4, 0), juce::Justification::centredLeft, false);
+    // Toolbar: Titel links, Kennzahlen rechts - gleiche Sprache wie die KICK-Seite.
+    auto toolbar = getLocalBounds().removeFromTop (ui::theme::toolbarHeight);
 
-    // Status rechts: Modulzahl und gemeldete Latenz
-    g.setFont (ui::theme::smallFont());
-    g.setColour (ui::theme::textDim);
-    g.drawText (juce::String (proc.getEngineModuleCount()) + " Module  -  Latenz "
-                    + juce::String (proc.getLatencySamples()) + " Samples",
-                toolbar.withTrimmedRight (8), juce::Justification::centredRight, false);
+    g.setFont (ui::theme::sectionFont());
+    g.setColour (ui::theme::inkDim);
+    g.drawText ("FX RACK", toolbar.reduced (14, 0), juce::Justification::centredLeft, false);
+
+    // Modulzahl und Latenz stehen in der Fusszeile - rechts in der Toolbar
+    // lagen sie unter den Aktionsknoepfen.
+    if (! footerArea.isEmpty())
+    {
+        g.setFont (ui::theme::microFont());
+        g.setColour (ui::theme::inkFaint);
+        g.drawText (juce::String (proc.getEngineModuleCount()) + " MODULE     LATENZ "
+                        + juce::String (proc.getLatencySamples()) + " SMP",
+                    footerArea, juce::Justification::centredRight, false);
+
+
+    }
 
     paintSidebar (g);
+
+    // Leerzustand: ohne Module bleibt sonst eine grosse schwarze Flaeche.
+    if (model.size() == 0)
+    {
+        auto empty = viewport.getBounds().toFloat();
+
+        auto logo = juce::Rectangle<float> (46.0f, 46.0f)
+                        .withCentre ({ empty.getCentreX() - 128.0f, empty.getCentreY() });
+
+        g.setOpacity (0.14f);
+        ui::paint::drawLogo (g, logo, ui::paint::LogoKind::accent);
+        g.setOpacity (1.0f);
+
+        auto text = juce::Rectangle<int> (320, 40)
+                        .withCentre (empty.getCentre().toInt())
+                        .withX ((int) empty.getCentreX() - 96);
+
+        g.setFont (ui::theme::strongAt (12.5f));
+        g.setColour (ui::theme::inkDim);
+        g.drawText ("Die FX-Kette ist leer", text.removeFromTop (18),
+                    juce::Justification::centredLeft, false);
+
+        g.setFont (ui::theme::bodyAt (11.0f));
+        g.setColour (ui::theme::inkFaint);
+        g.drawText ("Links unten ADD MODULE oder oben FX DEMO.", text.removeFromTop (16),
+                    juce::Justification::centredLeft, false);
+    }
 }
 
 void FxPage::resized()
 {
-    auto area = getLocalBounds();
+    auto area = getLocalBounds().reduced (14, 10);
 
-    auto toolbar = area.removeFromTop (28);
-    toolbar.removeFromLeft (80);
+    footerArea = area.removeFromBottom (16).withTrimmedTop (4);
 
-    // Presets und Kette links, Demo-Aktionen dahinter.
-    saveButton.setBounds (toolbar.removeFromLeft (54).reduced (1));
-    loadButton.setBounds (toolbar.removeFromLeft (54).reduced (1));
-    slotAButton.setBounds (toolbar.removeFromLeft (30).reduced (1));
-    slotBButton.setBounds (toolbar.removeFromLeft (30).reduced (1));
-    lockButton.setBounds (toolbar.removeFromLeft (62).reduced (1));
-    defaultButton.setBounds (toolbar.removeFromLeft (76).reduced (1));
+    auto toolbar = area.removeFromTop (36);
 
-    toolbar.removeFromLeft (8);
+    // Links: die Kette bearbeiten. Rechts: hoeren und vergleichen.
+    bypassButton.setBounds (toolbar.removeFromLeft (92).reduced (0, 1));
+    toolbar.removeFromLeft (4);
+    clearButton.setBounds (toolbar.removeFromLeft (70).reduced (0, 1));
+    toolbar.removeFromLeft (4);
+    defaultButton.setBounds (toolbar.removeFromLeft (86).reduced (0, 1));
+    toolbar.removeFromLeft (4);
+    lockButton.setBounds (toolbar.removeFromLeft (74).reduced (0, 1));
 
-    bypassButton.setBounds (toolbar.removeFromLeft (96).reduced (1));
-    clearButton.setBounds (toolbar.removeFromLeft (62).reduced (1));
+    toolbar.removeFromLeft (14);
 
-    toolbar.removeFromLeft (8);
+    saveButton.setBounds (toolbar.removeFromLeft (64).reduced (0, 1));
+    toolbar.removeFromLeft (4);
+    loadButton.setBounds (toolbar.removeFromLeft (64).reduced (0, 1));
 
-    demoButton.setBounds (toolbar.removeFromLeft (80).reduced (1));
-    loopButton.setBounds (toolbar.removeFromLeft (52).reduced (1));
+    toolbar.removeFromLeft (14);
 
-    sidebarBounds = area.removeFromLeft (ui::theme::sidebarWidth).reduced (0, 2);
+    slotAButton.setBounds (toolbar.removeFromLeft (28).reduced (0, 1));
+    toolbar.removeFromLeft (3);
+    slotBButton.setBounds (toolbar.removeFromLeft (28).reduced (0, 1));
+
+    // Rechtsbuendig: Demo und Loop
+    loopButton.setBounds (toolbar.removeFromRight (64).reduced (0, 1));
+    toolbar.removeFromRight (4);
+    demoButton.setBounds (toolbar.removeFromRight (88).reduced (0, 1));
+
+    area.removeFromTop (8);
+
+    sidebarBounds = area.removeFromLeft (236);
     resizedSidebar();
 
-    area.removeFromLeft (6);
+    area.removeFromLeft (12);
     viewport.setBounds (area);
 
     layoutCards();

@@ -1,11 +1,14 @@
 #include "ui/KickPage.h"
 
+#include <algorithm>
 #include <cmath>
+#include <functional>
 
 #include "core/ExportNaming.h"
 #include "core/ParameterRegistry.h"
 #include "library/SampleLibrary.h"
 #include "plugin/PluginProcessor.h"
+#include "ui/UiPainting.h"
 #include "ui/UiTheme.h"
 
 namespace bfka
@@ -13,12 +16,13 @@ namespace bfka
 
 namespace
 {
-    constexpr int kTransportHeight = 30;
-    constexpr int kVisualizerHeight = 150;
-    constexpr int kStatusHeight = 20;
-    constexpr int kPageGap = 6;
-    constexpr int kColumns = 3;
-    constexpr int kCardGap = 8;
+    constexpr int kTransportHeight = 40;
+    constexpr int kStatusHeight    = 18;
+    constexpr int kPageGap         = 10;
+    constexpr int kColumns         = 6;
+    constexpr int kCardGap         = 8;
+    constexpr int kPad             = 14;
+    constexpr int kVisualizerMin   = 140;
 
     /** Nach dieser Zeit verschwindet eine Statusmeldung wieder (ms). */
     constexpr double kStatusTimeoutMs = 6000.0;
@@ -48,54 +52,69 @@ namespace
         return desc->toEngineering (paramValue (proc, id));
     }
 
-    juce::Colour roleColour (Role role)
+    /** Timer mit Callback: haelt die Ablaufanzeige fluessig, ohne die Seite neu zu lesen. */
+    class LambdaTimer final : public juce::Timer
     {
-        switch (role)
+    public:
+        std::function<void()> callback;
+
+        void timerCallback() override
         {
-            case Role::punch:           return ui::theme::accent;
-            case Role::crunch:          return ui::theme::warn;
-            case Role::rumble:          return ui::theme::bandLow;
-            case Role::click:           return ui::theme::bandHigh;
-            case Role::top:             return ui::theme::bandMid;
-            case Role::schranzEnhancer: return juce::Colour (0xffa06ce0);
-            case Role::none:            break;
-            default:                    break;
+            if (callback)
+                callback();
         }
-
-        return ui::theme::accentDim;
-    }
-
-    void styleBar (juce::Slider& slider, double minimum, double maximum)
-    {
-        slider.setSliderStyle (juce::Slider::LinearBar);
-        slider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
-        slider.setRange (minimum, maximum, 1.0);
-        slider.setColour (juce::Slider::trackColourId, ui::theme::accent.withAlpha (0.35f));
-        slider.setColour (juce::Slider::backgroundColourId, ui::theme::panelDeep);
-        slider.setColour (juce::Slider::textBoxTextColourId, ui::theme::text);
-        slider.setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
-        slider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
-    }
-
-    void styleToolbarButton (juce::TextButton& button, juce::Colour fill, juce::Colour text)
-    {
-        button.setColour (juce::TextButton::buttonColourId, fill);
-        button.setColour (juce::TextButton::textColourOffId, text);
-        button.setColour (juce::TextButton::textColourOnId, ui::theme::text);
-    }
+    };
 } // namespace
 
 // ---------------------------------------------------------------------------
 // ValueBar
 // ---------------------------------------------------------------------------
+ValueBar::ValueBar()
+{
+    setSliderStyle (juce::Slider::LinearBar);
+    setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+}
+
+void ValueBar::setCaption (const juce::String& captionTextIn)
+{
+    captionText = captionTextIn;
+    repaint();
+}
+
 void ValueBar::paint (juce::Graphics& g)
 {
-    juce::Slider::paint (g);
+    auto area = getLocalBounds();
 
-    g.setFont (ui::theme::smallFont());
-    g.setColour (isEnabled() ? ui::theme::text : ui::theme::textDim);
-    g.drawFittedText (getTextFromValue (getValue ()), getLocalBounds().reduced (4, 0),
-                      juce::Justification::centred, 1);
+    if (area.isEmpty())
+        return;
+
+    // Beschriftung oben
+    g.setFont (ui::theme::microFont());
+    g.setColour (ui::theme::inkFaint);
+    g.drawText (captionText, area.removeFromTop (11), juce::Justification::centredLeft, false);
+
+    auto valueRow = area.removeFromBottom (juce::jmax (12, area.getHeight()));
+
+    // Fortschrittsbalken am unteren Rand
+    const auto range = getRange();
+    const auto span  = juce::jmax (1.0e-9, range.getLength());
+    const auto norm  = (float) juce::jlimit (0.0, 1.0, (getValue() - range.getStart()) / span);
+
+    auto track = juce::Rectangle<float> ((float) valueRow.getX(),
+                                         (float) valueRow.getY() + 1.0f,
+                                         (float) valueRow.getWidth(), 2.0f);
+
+    g.setColour (ui::theme::hairline);
+    g.fillRect (track);
+
+    g.setColour (isMouseButtonDown() ? ui::theme::accentText : ui::theme::accent);
+    g.fillRect (track.withWidth (track.getWidth() * norm));
+
+    // Wert rechtsbuendig, im Display-Schnitt
+    g.setFont (ui::theme::numberFont (15.0f));
+    g.setColour (ui::theme::ink);
+    g.drawText (getTextFromValue (getValue ()),
+                valueRow.withTrimmedBottom (5), juce::Justification::centredLeft, false);
 }
 
 // ---------------------------------------------------------------------------
@@ -104,7 +123,7 @@ void ValueBar::paint (juce::Graphics& g)
 KickVisualizer::KickVisualizer (PluginProcessor& processor)
     : proc (processor)
 {
-    setSize (900, kVisualizerHeight);
+    setSize (900, 260);
     refresh();
 }
 
@@ -124,6 +143,30 @@ void KickVisualizer::setViewMode (ViewMode newMode)
 
     mode = newMode;
     repaint();
+}
+
+void KickVisualizer::flashFromNow()
+{
+    flashStartMs = juce::Time::getMillisecondCounterHiRes();
+    repaint();
+}
+
+float KickVisualizer::playheadPosition() const
+{
+    if (flashStartMs <= 0.0)
+        return -1.0f;
+
+    const auto elapsed = (juce::Time::getMillisecondCounterHiRes() - flashStartMs) * 0.001;
+
+    if (elapsed < 0.0 || elapsed > kickLength)
+        return -1.0f;
+
+    return (float) (elapsed / kickLength);
+}
+
+bool KickVisualizer::isAnimating() const
+{
+    return playheadPosition() >= 0.0f;
 }
 
 void KickVisualizer::buildSumCurve ()
@@ -212,17 +255,38 @@ void KickVisualizer::buildSumCurve ()
     }
 }
 
+void KickVisualizer::paintHeader (juce::Graphics& g, juce::Rectangle<int> area) const
+{
+    auto left = area;
+
+    // Sicht-Chip links
+    const auto chipText = mode == ViewMode::parts ? juce::String ("PARTS + SUM")
+                                                  : juce::String ("SUM");
+    const auto chipFont = ui::theme::trackedFont (8.5f, 0.14f);
+    const auto chipWidth = juce::GlyphArrangement::getStringWidth (chipFont, chipText) + 18.0f;
+
+    ui::paint::drawChip (g, juce::Rectangle<float> (chipWidth, 16.0f)
+                            .withCentre ({ left.getX() + chipWidth * 0.5f,
+                                           (float) left.getCentreY() }),
+                     chipText, false, ui::theme::accent);
+
+    // Rechts: Laenge und Tempo
+    g.setFont (ui::theme::microFont());
+    g.setColour (ui::theme::inkFaint);
+    g.drawText (juce::String (kickLength * 1000.0, 0) + " MS     "
+                    + juce::String (60.0 / beatLength, 1) + " BPM",
+                area, juce::Justification::centredRight, false);
+}
+
 void KickVisualizer::paintGrid (juce::Graphics& g, juce::Rectangle<int> area) const
 {
-    // Viertelbeat-Raster, damit man die Kick-Laenge einordnen kann.
-    const auto quarter = juce::jmax (0.01, beatLength * 0.25);
-    const auto count   = (int) std::ceil (kickLength / quarter);
-
-    g.setColour (ui::theme::grid);
+    // Sechzehntel-Raster; jeder Beat kraeftiger.
+    const auto sixteenth = juce::jmax (0.01, beatLength * 0.25);
+    const auto count     = (int) std::ceil (kickLength / sixteenth);
 
     for (int i = 0; i <= count; ++i)
     {
-        const auto seconds = (double) i * quarter;
+        const auto seconds = (double) i * sixteenth;
 
         if (seconds > kickLength)
             break;
@@ -230,13 +294,50 @@ void KickVisualizer::paintGrid (juce::Graphics& g, juce::Rectangle<int> area) co
         const auto x = (float) area.getX()
                        + (float) (seconds / kickLength) * (float) area.getWidth();
 
-        const auto isBeat = (i % 4) == 0;
-        g.setColour (isBeat ? ui::theme::grid.brighter (0.35f) : ui::theme::grid);
+        const auto isBeat  = (i % 4) == 0;
+        const auto isHalf  = (i % 2) == 0;
+
+        g.setColour (isBeat ? ui::theme::hairline.brighter (0.55f)
+                            : (isHalf ? ui::theme::hairline
+                                      : ui::theme::hairline.withAlpha (0.45f)));
         g.drawVerticalLine ((int) x, (float) area.getY(), (float) area.getBottom());
     }
+
+    // Horizontale Mittellinie
+    g.setColour (ui::theme::hairline.withAlpha (0.8f));
+    g.fillRect (juce::Rectangle<float> ((float) area.getX(), (float) area.getCentreY(),
+                                        (float) area.getWidth(), 1.0f));
 }
 
-void KickVisualizer::paintParts (juce::Graphics& g, juce::Rectangle<int> area) const
+void KickVisualizer::paintEmpty (juce::Graphics& g, juce::Rectangle<int> area) const
+{
+    // Marken-Wasserzeichen: das Logo erklaert den leeren Zustand, ohne zu schreien.
+    const auto blockWidth = 300;
+    auto block = juce::Rectangle<int> (blockWidth, area.getHeight())
+                     .withCentre (area.getCentre());
+
+    auto logo = juce::Rectangle<float> (40.0f, 40.0f)
+                    .withCentre ({ (float) block.getX() + 20.0f, (float) block.getCentreY() });
+
+    g.setOpacity (0.16f);
+    ui::paint::drawLogo (g, logo, ui::paint::LogoKind::accent);
+    g.setOpacity (1.0f);
+
+    auto text = block.withTrimmedLeft (48);
+
+    g.setFont (ui::theme::strongAt (12.5f));
+    g.setColour (ui::theme::inkDim);
+    g.drawText ("Noch kein Kick gebaut", text.removeFromTop (18),
+                juce::Justification::centredLeft, false);
+
+    g.setFont (ui::theme::bodyAt (11.0f));
+    g.setColour (ui::theme::inkFaint);
+    g.drawText ("DEMO KICK laden oder in einer Karte ein Sample oeffnen.", text.removeFromTop (16),
+                juce::Justification::centredLeft, false);
+}
+
+void KickVisualizer::paintParts (juce::Graphics& g, juce::Rectangle<int> area,
+                                 juce::Rectangle<int> gutter) const
 {
     // Nur belegte Slots bekommen eine Zeile.
     std::vector<int> filled;
@@ -246,29 +347,23 @@ void KickVisualizer::paintParts (juce::Graphics& g, juce::Rectangle<int> area) c
             filled.push_back (slot);
 
     if (filled.empty())
-    {
-        g.setFont (ui::theme::bodyFont());
-        g.setColour (ui::theme::textDim);
-        g.drawText ("Noch kein Kick geladen - DEMO-KICK oder LOAD in einer Slot-Karte.",
-                    area, juce::Justification::centred, false);
         return;
-    }
 
-    const auto laneHeight = juce::jmax (3, area.getHeight() / (int) filled.size());
+    const auto count      = (int) filled.size();
+    const auto laneHeight = juce::jmax (8, area.getHeight() / count);
 
-    const auto xForTime = [this, &area] (double seconds)
+    // Die Amplitude wird pro Lane gedeckelt. Ohne Deckel beruehren sich die
+    // Huellen benachbarter Parts und die Anzeige wird zu Rauschen.
+    const auto halfH   = juce::jlimit (3.0f, 20.0f, (float) laneHeight * 0.40f);
+    const auto width   = juce::jmax (1, area.getWidth());
+    const auto buckets = (int) KickAssembler::SampleEnvelope::kBuckets;
+
+    for (int i = 0; i < count; ++i)
     {
-        return (float) area.getX()
-               + (float) juce::jlimit (0.0, kickLength, seconds) / (float) kickLength
-                     * (float) area.getWidth();
-    };
+        const auto slot = filled[(size_t) i];
 
-    for (size_t i = 0; i < filled.size(); ++i)
-    {
-        const auto slot = filled[i];
-
-        auto lane = juce::Rectangle<int> (area.getX(), area.getY() + (int) i * laneHeight,
-                                          area.getWidth(), laneHeight).reduced (0, 1);
+        const auto lane = juce::Rectangle<int> (area.getX(), area.getY() + i * laneHeight,
+                                                width, laneHeight);
 
         const auto& envelope = proc.getSlotEnvelope (slot);
 
@@ -288,40 +383,198 @@ void KickVisualizer::paintParts (juce::Graphics& g, juce::Rectangle<int> area) c
         if (! (trimEnd > trimStart))
             trimEnd = (float) length;
 
-        const auto colour  = roleColour (snapshot.getRole (slot));
-        const auto midY    = (float) lane.getCentreY();
-        const auto halfH   = juce::jmax (1.0f, (float) lane.getHeight() * 0.5f - 0.5f);
-        const auto peak    = juce::jmax (0.0001f, (float) envelope.peak);
-        const auto buckets = (int) KickAssembler::SampleEnvelope::kBuckets;
-        const auto barWidth = juce::jmax (1.0f, (float) area.getWidth() / (float) buckets);
+        const auto colour = ui::paint::roleColour (snapshot.getRole (slot));
+        const auto midY   = (float) lane.getCentreY();
+        const auto peak   = juce::jmax (0.0001f, (float) envelope.peak);
 
-        for (int b = 0; b < buckets; ++b)
+        // Grundlinie der Lane: ordnet die Huellen ohne zusaetzliche Farbe.
+        g.setColour (ui::theme::hairline.withAlpha (0.55f));
+        g.fillRect (juce::Rectangle<float> ((float) lane.getX(), midY, (float) width, 1.0f));
+
+        // Eine geschlossene Silhouette je Lane: oben die Maxima nach rechts,
+        // unten die Minima zurueck. Senkrechte Einzelbalken je Bucket ergaben
+        // Treppen; als Flaeche liest die Huelle wie eine Wellenform.
+        juce::Path silhouette;
+        auto started = false;
+        juce::Array<juce::Point<float>> topPoints, bottomPoints;
+
+        for (int px = 0; px < width; ++px)
         {
-            const auto sampleTime = (float) (b + 0.5) / (float) buckets * (float) length;
+            const auto norm     = width > 1 ? (float) px / (float) (width - 1) : 0.0f;
+            const auto kickTime = (float) ((double) norm * kickLength);
+            const auto local    = kickTime - positionSeconds;
 
-            if (sampleTime < trimStart || sampleTime > trimEnd)
+            if (local < 0.0f)
                 continue;
 
-            const auto kickTime = positionSeconds + (sampleTime - trimStart);
+            // Ueber das Fenster mitteln, damit die Huelle nicht zittert.
+            float maxValue = 0.0f;
+            float minValue = 0.0f;
+            auto  found = false;
 
-            if (kickTime < 0.0f || (double) kickTime > kickLength)
+            for (int step = 0; step < 2; ++step)
+            {
+                const auto sampleTime = trimStart + local
+                                        + (float) step * (float) length / (float) buckets * 0.5f;
+
+                if (sampleTime < trimStart || sampleTime > trimEnd || sampleTime > length)
+                    continue;
+
+                const auto b = (int) ((double) sampleTime / (double) length * (double) buckets);
+
+                if (b < 0 || b >= buckets)
+                    continue;
+
+                maxValue = juce::jmax (maxValue, envelope.maximum[(size_t) b] / peak);
+                minValue = juce::jmin (minValue, envelope.minimum[(size_t) b] / peak);
+                found = true;
+            }
+
+            if (! found)
                 continue;
 
-            const auto x = xForTime (kickTime);
+            const auto x = (float) (lane.getX() + px);
+            const auto yTop = midY - juce::jlimit (-1.0f, 1.0f, maxValue) * halfH;
+            const auto yBot = midY - juce::jlimit (-1.0f, 1.0f, minValue) * halfH;
 
-            const auto yTop = midY - juce::jlimit (-1.0f, 1.0f, envelope.maximum[(size_t) b] / peak) * halfH;
-            const auto yBot = midY - juce::jlimit (-1.0f, 1.0f, envelope.minimum[(size_t) b] / peak) * halfH;
+            if (! started)
+            {
+                silhouette.startNewSubPath (x, yTop);
+                started = true;
+            }
+            else
+            {
+                silhouette.lineTo (x, yTop);
+            }
 
-            g.setColour (colour.withAlpha (0.8f));
-            g.fillRect (juce::Rectangle<float> (x, juce::jmin (yTop, yBot), barWidth,
-                                                juce::jmax (1.0f, std::abs (yBot - yTop))));
+            topPoints.add ({ x, yTop });
+            bottomPoints.add ({ x, yBot });
         }
 
-        g.setFont (ui::theme::smallFont());
-        g.setColour (ui::theme::textDim);
-        g.drawText (juce::String (slot + 1), lane.removeFromLeft (16),
-                    juce::Justification::centredLeft, false);
+        if (started && ! topPoints.isEmpty())
+        {
+            // Rueckweg ueber die Minima schliesst die Flaeche.
+            for (int back = bottomPoints.size() - 1; back >= 0; --back)
+                silhouette.lineTo (bottomPoints.getReference (back));
+
+            silhouette.closeSubPath();
+
+            g.setColour (colour.withAlpha (0.30f));
+            g.fillPath (silhouette);
+
+            g.setColour (colour.withAlpha (0.92f));
+            g.strokePath (silhouette, juce::PathStrokeType (1.0f, juce::PathStrokeType::curved,
+                                                             juce::PathStrokeType::rounded));
+        }
+
+        // Slot-Nummer im linken Rand: schnelle Zuordnung zur Karte darunter.
+        if (i < 12 && ! gutter.isEmpty())
+        {
+            const auto badge = juce::Rectangle<int> (gutter.getX(), lane.getY(),
+                                                     gutter.getWidth(), laneHeight);
+
+            g.setFont (ui::theme::trackedFont (7.5f, 0.08f));
+            g.setColour (colour.withAlpha (0.9f));
+            g.drawText (juce::String (slot + 1), badge,
+                        juce::Justification::centredRight, false);
+        }
     }
+}
+
+void KickVisualizer::paintSumBand (juce::Graphics& g, juce::Rectangle<int> area,
+                                   juce::Rectangle<int> gutter)
+{
+    buildSumCurve ();
+
+    auto peak = 0.0f;
+
+    for (const auto value : sumCurve)
+        peak = juce::jmax (peak, value);
+
+    if (peak <= 0.0f || area.isEmpty())
+        return;
+
+    const auto midY  = (float) area.getCentreY();
+    const auto halfH = juce::jmax (3.0f, (float) area.getHeight() * 0.44f);
+    const auto width = (float) area.getWidth() / (float) kSumBuckets;
+
+    // Gefuellte Flaeche plus deutliche Oberkante: die Summe soll als Kurve
+    // lesen, die Parts darunter als Linien.
+    juce::Path curve;
+    juce::Path silhouette;
+
+    silhouette.startNewSubPath ((float) area.getX(), midY);
+
+    for (int i = 0; i < kSumBuckets; ++i)
+    {
+        const auto value = juce::jlimit (0.0f, 1.0f, sumCurve[(size_t) i] / peak);
+        const auto x = (float) area.getX() + (float) i * width;
+        const auto y = midY - value * halfH;
+
+        if (i == 0)
+            curve.startNewSubPath (x, y);
+        else
+            curve.lineTo (x, y);
+
+        silhouette.lineTo (x, y);
+    }
+
+    silhouette.lineTo ((float) area.getRight(), midY);
+    silhouette.closeSubPath();
+
+    g.setColour (ui::theme::accent.withAlpha (0.16f));
+    g.fillPath (silhouette);
+
+    g.setColour (ui::theme::accentText.withAlpha (0.85f));
+    g.strokePath (curve, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved,
+                                               juce::PathStrokeType::rounded));
+
+    g.setColour (ui::theme::accent.withAlpha (0.30f));
+    g.fillRect (juce::Rectangle<float> ((float) area.getX(), midY, (float) area.getWidth(), 1.0f));
+
+    // Label im Rand
+    if (! gutter.isEmpty())
+    {
+        g.setFont (ui::theme::trackedFont (7.0f, 0.14f));
+        g.setColour (ui::theme::accentText.withAlpha (0.75f));
+        g.drawText ("SUM", gutter, juce::Justification::centredRight, false);
+    }
+}
+
+void KickVisualizer::paintSumLine (juce::Graphics& g, juce::Rectangle<int> area, float alpha,
+                                  float thickness)
+{
+    buildSumCurve ();
+
+    auto peak = 0.0f;
+
+    for (const auto value : sumCurve)
+        peak = juce::jmax (peak, value);
+
+    if (peak <= 0.0f)
+        return;
+
+    const auto midY  = (float) area.getCentreY();
+    const auto halfH = (float) area.getHeight() * 0.46f;
+    const auto width = (float) area.getWidth() / (float) kSumBuckets;
+
+    juce::Path curve;
+
+    for (int i = 0; i < kSumBuckets; ++i)
+    {
+        const auto value = juce::jlimit (0.0f, 1.0f, sumCurve[(size_t) i] / peak);
+        const auto x = (float) area.getX() + (float) i * width;
+        const auto y = midY - value * halfH;
+
+        if (i == 0)
+            curve.startNewSubPath (x, y);
+        else
+            curve.lineTo (x, y);
+    }
+
+    g.setColour (ui::theme::accent.withAlpha (alpha));
+    g.strokePath (curve, juce::PathStrokeType (thickness, juce::PathStrokeType::curved,
+                                               juce::PathStrokeType::rounded));
 }
 
 void KickVisualizer::paintSum (juce::Graphics& g, juce::Rectangle<int> area)
@@ -334,16 +587,10 @@ void KickVisualizer::paintSum (juce::Graphics& g, juce::Rectangle<int> area)
         peak = juce::jmax (peak, value);
 
     if (peak <= 0.0f)
-    {
-        g.setFont (ui::theme::bodyFont());
-        g.setColour (ui::theme::textDim);
-        g.drawText ("Kein Signal - Slots laden oder MUTE/SOLO pruefen.",
-                    area, juce::Justification::centred, false);
         return;
-    }
 
     const auto midY  = (float) area.getCentreY();
-    const auto halfH = (float) area.getHeight() * 0.5f - 2.0f;
+    const auto halfH = (float) area.getHeight() * 0.46f;
     const auto width = (float) area.getWidth() / (float) kSumBuckets;
 
     for (int i = 0; i < kSumBuckets; ++i)
@@ -352,49 +599,148 @@ void KickVisualizer::paintSum (juce::Graphics& g, juce::Rectangle<int> area)
         const auto x = (float) area.getX() + (float) i * width;
         const auto h = juce::jmax (1.0f, value * halfH);
 
-        g.setColour (ui::theme::accent.withAlpha (0.85f));
+        g.setColour (ui::theme::accent.withAlpha (0.80f));
         g.fillRect (juce::Rectangle<float> (x, midY - h, juce::jmax (1.0f, width), h * 2.0f));
     }
 }
 
+void KickVisualizer::paintScale (juce::Graphics& g, juce::Rectangle<int> area) const
+{
+    g.setFont (ui::theme::trackedFont (7.0f, 0.10f));
+    g.setColour (ui::theme::inkFaint.withAlpha (0.8f));
+
+    static const char* const labels[] { "0", "-6", "-12", "-24" };
+
+    for (int i = 0; i < 4; ++i)
+    {
+        const auto y = (float) area.getY() + (float) area.getHeight() * (float) i / 3.0f;
+        const auto row = juce::Rectangle<float> ((float) area.getX(), y - 4.0f,
+                                                 (float) area.getWidth(), 8.0f);
+
+        g.drawText (labels[i], row.toNearestInt(), juce::Justification::centredRight, false);
+
+        g.setColour (ui::theme::hairline.withAlpha (0.35f));
+        g.fillRect (juce::Rectangle<float> ((float) area.getX(), y, (float) area.getWidth(), 1.0f));
+        g.setColour (ui::theme::inkFaint.withAlpha (0.8f));
+    }
+}
+
+void KickVisualizer::paintPlayhead (juce::Graphics& g, juce::Rectangle<int> area) const
+{
+    const auto position = playheadPosition();
+
+    if (position < 0.0f)
+        return;
+
+    const auto x = (float) area.getX() + position * (float) area.getWidth();
+
+    // Weicher Streifen hinter der Nadel, dann die Nadel selbst.
+    g.setGradientFill (juce::ColourGradient (ui::theme::accent.withAlpha (0.16f), x - 26.0f, 0.0f,
+                                             juce::Colours::transparentBlack, x, 0.0f, false));
+    g.fillRect (juce::Rectangle<float> (x - 26.0f, (float) area.getY(), 26.0f,
+                                        (float) area.getHeight()));
+
+    g.setColour (ui::theme::accentText.withAlpha (0.9f));
+    g.fillRect (juce::Rectangle<float> (x, (float) area.getY(), 1.5f, (float) area.getHeight()));
+}
+
 void KickVisualizer::paint (juce::Graphics& g)
 {
-    ui::theme::paintPanel (g, getLocalBounds().toFloat(), ui::theme::panel, 8.0f);
+    const auto bounds = getLocalBounds().toFloat();
 
-    auto area = getLocalBounds().reduced (8);
+    ui::theme::paintPanel (g, bounds, ui::theme::surface);
 
-    g.setFont (ui::theme::sectionFont());
-    g.setColour (ui::theme::textDim);
-    g.drawText (mode == ViewMode::parts ? "VISUALISER - SHOW PARTS" : "VISUALISER - SUM",
-                area.removeFromTop (14), juce::Justification::centredLeft, false);
+    auto area = getLocalBounds().reduced (10, 8);
 
-    g.setFont (ui::theme::smallFont());
-    g.setColour (ui::theme::textDim);
-    g.drawText (juce::String (kickLength * 1000.0, 0) + " ms  |  "
-                    + juce::String (60.0 / beatLength, 1) + " BPM",
-                getLocalBounds().reduced (8).removeFromTop (14),
-                juce::Justification::centredRight, false);
+    paintHeader (g, area.removeFromTop (18));
+    area.removeFromTop (4);
 
-    area.removeFromTop (2);
+    // Zeitraster unten, Pegelskala rechts.
+    auto ruler = area.removeFromBottom (14);
+    auto scale = area.removeFromRight (26);
+    area.removeFromRight (4);
 
-    // Zeitraster unten.
-    auto ruler = area.removeFromBottom (12);
-    auto plot  = area;
+    auto plot = area;
 
-    ui::theme::paintPanel (g, plot.toFloat(), ui::theme::panelDeep, 5.0f);
+    ui::theme::paintWell (g, plot.toFloat());
+
+    // Linker Rand fuer die Lane-Beschriftung, damit die Huellen nicht unter
+    // Text und Badges laufen.
+    auto gutter = plot.removeFromLeft (18);
+    plot.removeFromLeft (2);
 
     paintGrid (g, plot);
+    paintScale (g, scale);
 
-    if (mode == ViewMode::parts)
-        paintParts (g, plot.reduced (2));
+    // Inhalt
+    const auto hasContent = std::any_of (sumCurve.begin(), sumCurve.end(),
+                                         [] (float v) { return v > 0.0f; })
+                            || proc.getNumFilledSlots() > 0;
+
+    if (! hasContent)
+    {
+        paintEmpty (g, plot);
+    }
+    else if (mode == ViewMode::parts)
+    {
+        // Oben die Summe als Kurve, darunter eine Lane je Part. Das trennt
+        // "was klingt insgesamt" von "wer traegt was bei" - vorher lagen beide
+        // uebereinander und die Anzeige las sich als Rauschen.
+        const auto bandHeight = juce::jlimit (34, 96, (int) ((float) plot.getHeight() * 0.30f));
+
+        auto bandRect   = plot.withHeight (bandHeight);
+        auto bandGutter = gutter.withHeight (bandHeight);
+
+        paintSumBand (g, bandRect, bandGutter);
+
+        ui::theme::drawRuleH (g, (float) plot.getX(), (float) plot.getRight(),
+                              (float) bandRect.getBottom() + 3.0f,
+                              ui::theme::hairline.withAlpha (0.7f));
+
+        auto lanes      = plot.withTrimmedTop (bandHeight + 8);
+        auto laneGutter = gutter.withTrimmedTop (bandHeight + 8);
+
+        paintParts (g, lanes, laneGutter);
+    }
     else
-        paintSum (g, plot.reduced (2));
+    {
+        paintSum (g, plot);
+    }
 
-    g.setFont (ui::theme::smallFont());
-    g.setColour (ui::theme::textDim);
-    g.drawText ("0", ruler.removeFromLeft (18), juce::Justification::centredLeft, false);
-    g.drawText (juce::String (kickLength * 1000.0, 0) + " ms", ruler,
+    paintPlayhead (g, plot);
+
+    // Ruler: Start, Beat-Marken, Ende.
+    g.setFont (ui::theme::trackedFont (7.0f, 0.10f));
+    g.setColour (ui::theme::inkFaint);
+
+    auto rulerInner = ruler;
+    g.drawText ("0", rulerInner.removeFromLeft (12), juce::Justification::centredLeft, false);
+    g.drawText (juce::String (kickLength * 1000.0, 0) + " MS", rulerInner,
                 juce::Justification::centredRight, false);
+
+    const auto sixteenth = juce::jmax (0.01, beatLength * 0.25);
+    const auto count     = (int) std::ceil (kickLength / sixteenth);
+
+    for (int i = 1; i <= count; ++i)
+    {
+        const auto seconds = (double) i * sixteenth;
+
+        if (seconds >= kickLength)
+            break;
+
+        // Nur ganze Beats beschriften, sonst wird die Zeile unlesbar.
+        if ((i % 4) != 0)
+            continue;
+
+        const auto x = (float) ruler.getX()
+                       + (float) (seconds / kickLength) * (float) ruler.getWidth();
+        const auto label = juce::String (i / 4) + "/4";
+
+        g.drawText (label, juce::Rectangle<float> (x - 14.0f, (float) ruler.getY(), 28.0f,
+                                                   (float) ruler.getHeight())
+                               .toNearestInt(),
+                    juce::Justification::centred, false);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -403,20 +749,18 @@ void KickVisualizer::paint (juce::Graphics& g)
 KickPage::KickPage (PluginProcessor& processor)
     : proc (processor)
 {
-    setSize (1100, 620);
+    setSize (1150, 680);
 
     // --- Transport --------------------------------------------------------
-    styleToolbarButton (playButton, ui::theme::accent.withAlpha (0.25f), ui::theme::text);
+    playButton.setActiveColour (ui::theme::accent);
     playButton.setTooltip ("Kick einmal ausloesen");
-    playButton.onClick = [this] { proc.triggerKick(); };
+    playButton.onClick = [this] { triggerKick(); };
     addAndMakeVisible (playButton);
 
-    styleToolbarButton (loopButton, ui::theme::panelAlt, ui::theme::textDim);
     loopButton.setTooltip ("Kick alle 1,5 s wiederholen");
     loopButton.onClick = [this] { toggleLoop(); };
     addAndMakeVisible (loopButton);
 
-    styleToolbarButton (demoButton, ui::theme::panel.brighter (0.15f), ui::theme::text);
     demoButton.setTooltip ("Punch, Rumble und Click aus der Library laden");
     demoButton.onClick = [this]
     {
@@ -425,11 +769,10 @@ KickPage::KickPage (PluginProcessor& processor)
         proc.endStateEdit();
         syncFromProcessor();
         setStatus (proc.getLastLoadReport(), ! ok);
+        pulseVisualizer();
     };
     addAndMakeVisible (demoButton);
 
-    // --- DRAG: Kick offline rendern und als WAV ablegen (B-110) -----------
-    styleToolbarButton (dragButton, ui::theme::panelAlt, ui::theme::text);
     dragButton.setTooltip ("Kick offline rendern und als WAV in Exports ablegen");
     dragButton.onClick = [this]
     {
@@ -442,10 +785,22 @@ KickPage::KickPage (PluginProcessor& processor)
     };
     addAndMakeVisible (dragButton);
 
+    viewButton.setTooltip ("Zwischen Parts- und Summen-Ansicht umschalten");
+    viewButton.onClick = [this]
+    {
+        const auto next = vis->viewMode() == KickVisualizer::ViewMode::parts
+                              ? KickVisualizer::ViewMode::sum
+                              : KickVisualizer::ViewMode::parts;
+
+        vis->setViewMode (next);
+        viewButton.setLabel (next == KickVisualizer::ViewMode::parts ? "PARTS" : "SUM");
+    };
+    addAndMakeVisible (viewButton);
+
     // --- KEY-Chip (B-122) -------------------------------------------------
     keyHolder = std::make_unique<KeyStateHolder>();
     keyChip   = std::make_unique<KeyChip> (*keyHolder);
-    keyChip->onChange = [this] { repaint (transportArea); };
+    keyChip->onChange = [this] { keyChip->repaint(); };
     addAndMakeVisible (*keyChip);
 
     // --- Style-Sidebar (B-82) ---------------------------------------------
@@ -458,63 +813,47 @@ KickPage::KickPage (PluginProcessor& processor)
     sidebar->onRandomizeRequested = [this]
     {
         // Der UI-Teil von B-82 ist gebaut, die Roll-Regeln sind aber noch nicht
-        // an die Library gebunden (siehe REPORT.md, offene Punkte). Der Knopf
+        // an die Library gebunden (siehe HANDOFF.md, offene Punkte). Der Knopf
         // loest deshalb nur den Kick aus und zaehlt mit.
         ++rollCounter;
         sidebar->setRollCount (rollCounter);
-        proc.triggerKick();
+        triggerKick();
         setStatus ("ROLL: Style-Regeln noch nicht an die Library gebunden");
+    };
+    sidebar->onChaosToggled = [this] (ChaosFlags)
+    {
+        setStatus ("CHAOS: Bereiche vorgemerkt (Engine folgt)");
     };
     addAndMakeVisible (*sidebar);
 
-    styleBar (bpmSlider, 20.0, 960.0);
-    bpmSlider.textFromValueFunction = [] (double v) { return juce::String (v, 0) + " BPM"; };
-    bpmSlider.setValue (proc.getBpm(), juce::dontSendNotification);
-    bpmSlider.onValueChange = [this]
+    // --- BPM und MASTER ---------------------------------------------------
+    bpmBar.setCaption ("BPM");
+    bpmBar.setRange (20.0, 960.0, 1.0);
+    bpmBar.textFromValueFunction = [] (double v) { return juce::String (v, 0); };
+    bpmBar.setDoubleClickReturnValue (true, 150.0);
+    bpmBar.setValue (proc.getBpm(), juce::dontSendNotification);
+    bpmBar.onValueChange = [this]
     {
-        proc.setBpm (bpmSlider.getValue());
+        proc.setBpm (bpmBar.getValue());
         vis->refresh();
-        repaint();
+        repaint (transportArea);
     };
-    addAndMakeVisible (bpmSlider);
+    addAndMakeVisible (bpmBar);
 
-    bpmLabel.setText ("BPM", juce::dontSendNotification);
-    bpmLabel.setFont (ui::theme::smallFont());
-    bpmLabel.setColour (juce::Label::textColourId, ui::theme::textDim);
-    addAndMakeVisible (bpmLabel);
-
-    styleBar (masterSlider, 0.0, 1.0);
-    masterSlider.setRange (0.0, 1.0, 0.0);
-    masterSlider.textFromValueFunction = [] (double v)
+    masterBar.setCaption ("MASTER");
+    masterBar.setRange (0.0, 1.0, 0.0);
+    masterBar.textFromValueFunction = [] (double v)
     {
-        return juce::String (juce::Decibels::gainToDecibels (v), 1) + " dB";
+        return juce::String (juce::Decibels::gainToDecibels (v), 1);
     };
-    masterSlider.setValue (paramValue (proc, "master_vol"), juce::dontSendNotification);
-    masterSlider.onValueChange = [this]
+    masterBar.setDoubleClickReturnValue (true, 0.83);
+    masterBar.setValue (paramValue (proc, "master_vol"), juce::dontSendNotification);
+    masterBar.onValueChange = [this]
     {
         if (auto* parameter = proc.parameters().getParameter ("master_vol"))
-            parameter->setValueNotifyingHost ((float) juce::jlimit (0.0, 1.0, masterSlider.getValue()));
+            parameter->setValueNotifyingHost ((float) juce::jlimit (0.0, 1.0, masterBar.getValue()));
     };
-    addAndMakeVisible (masterSlider);
-
-    masterLabel.setText ("MASTER", juce::dontSendNotification);
-    masterLabel.setFont (ui::theme::smallFont());
-    masterLabel.setColour (juce::Label::textColourId, ui::theme::textDim);
-    addAndMakeVisible (masterLabel);
-
-    styleToolbarButton (viewButton, ui::theme::panelAlt, ui::theme::text);
-    viewButton.setTooltip ("Zwischen Parts- und Summen-Ansicht umschalten");
-    viewButton.onClick = [this]
-    {
-        const auto next = vis->viewMode() == KickVisualizer::ViewMode::parts
-                              ? KickVisualizer::ViewMode::sum
-                              : KickVisualizer::ViewMode::parts;
-
-        vis->setViewMode (next);
-        viewButton.setButtonText (next == KickVisualizer::ViewMode::parts ? "VIEW: PARTS"
-                                                                         : "VIEW: SUM");
-    };
-    addAndMakeVisible (viewButton);
+    addAndMakeVisible (masterBar);
 
     // --- Visualiser -------------------------------------------------------
     vis = std::make_unique<KickVisualizer> (proc);
@@ -525,18 +864,39 @@ KickPage::KickPage (PluginProcessor& processor)
     viewport.setViewedComponent (&cardHolder, false);
     viewport.setScrollBarsShown (true, false);
 
+    playheadTimer = std::make_unique<LambdaTimer>();
+    static_cast<LambdaTimer*> (playheadTimer.get())->callback = [this]
+    {
+        if (vis == nullptr)
+            return;
+
+        if (vis->isAnimating())
+        {
+            vis->repaint();
+        }
+        else
+        {
+            playheadTimer->stopTimer();
+            vis->repaint();
+        }
+    };
+
     buildCards();
 
     startTimerHz (refreshRateHz);
     syncFromProcessor();
 
     // `setSize()` oben lief, bevor es die Kinder gab - ohne diesen Aufruf bleibt
-    // die Seite bis zum ersten Groessenaenderung unausgelegt (Tests, die die
+    // die Seite bis zum ersten Groessenaender unausgelegt (Tests, die die
     // Seite direkt rendern, saehen eine leere Flaeche).
     resized();
 }
 
-KickPage::~KickPage() = default;
+KickPage::~KickPage()
+{
+    if (playheadTimer != nullptr)
+        playheadTimer->stopTimer();
+}
 
 bool KickPage::exportKick (juce::String& writtenPath, juce::String& error)
 {
@@ -554,6 +914,23 @@ bool KickPage::exportKick (juce::String& writtenPath, juce::String& error)
 
     writtenPath = file.getFullPathName();
     return true;
+}
+
+void KickPage::pulseVisualizer()
+{
+    if (vis == nullptr)
+        return;
+
+    vis->flashFromNow();
+
+    if (playheadTimer != nullptr)
+        playheadTimer->startTimerHz (60);
+}
+
+void KickPage::triggerKick()
+{
+    proc.triggerKick();
+    pulseVisualizer();
 }
 
 void KickPage::buildCards()
@@ -592,6 +969,9 @@ void KickPage::setLoopEnabled (bool shouldLoop)
     loopEnabled   = shouldLoop;
     lastTriggerMs = juce::Time::getMillisecondCounterHiRes();
     updateToolbarLook();
+
+    if (loopEnabled)
+        pulseVisualizer();
 }
 
 void KickPage::setRefreshRateHz (int hz)
@@ -607,9 +987,7 @@ void KickPage::toggleLoop()
 
 void KickPage::updateToolbarLook()
 {
-    styleToolbarButton (loopButton,
-                        loopEnabled ? ui::theme::ok.withAlpha (0.35f) : ui::theme::panelAlt,
-                        loopEnabled ? ui::theme::text : ui::theme::textDim);
+    loopButton.setToggleState (loopEnabled, juce::dontSendNotification);
 }
 
 void KickPage::syncFromProcessor()
@@ -623,11 +1001,11 @@ void KickPage::syncFromProcessor()
     if (vis != nullptr)
         vis->refresh();
 
-    bpmSlider.setValue (proc.getBpm(), juce::dontSendNotification);
-    bpmSlider.updateText();
+    bpmBar.setValue (proc.getBpm(), juce::dontSendNotification);
+    bpmBar.repaint();
 
-    masterSlider.setValue (paramValue (proc, "master_vol"), juce::dontSendNotification);
-    masterSlider.updateText();
+    masterBar.setValue (paramValue (proc, "master_vol"), juce::dontSendNotification);
+    masterBar.repaint();
 
     updateToolbarLook();
     repaint();
@@ -656,7 +1034,7 @@ void KickPage::timerCallback()
         if (now - lastTriggerMs > 1500.0)
         {
             lastTriggerMs = now;
-            proc.triggerKick();
+            triggerKick();
         }
     }
 }
@@ -729,73 +1107,81 @@ void KickPage::chooseSampleForSlot (int slot)
 // ---------------------------------------------------------------------------
 // Layout
 // ---------------------------------------------------------------------------
+void KickPage::layoutTransport()
+{
+    auto transport = transportArea;
+
+    playButton.setBounds (transport.removeFromLeft (86));
+    transport.removeFromLeft (6);
+    loopButton.setBounds (transport.removeFromLeft (82));
+    transport.removeFromLeft (6);
+    demoButton.setBounds (transport.removeFromLeft (106));
+    transport.removeFromLeft (14);
+
+    // Rechts: Sicht und Export, danach die Wertfelder.
+    dragButton.setBounds (transport.removeFromRight (94));
+    transport.removeFromRight (6);
+    viewButton.setBounds (transport.removeFromRight (94));
+
+    transport.removeFromRight (14);
+
+    masterBar.setBounds (transport.removeFromRight (104));
+    transport.removeFromRight (14);
+    bpmBar.setBounds (transport.removeFromRight (72));
+
+    transport.removeFromRight (14);
+
+    if (keyChip != nullptr)
+        keyChip->setBounds (transport.removeFromRight (96).withSizeKeepingCentre (96, 26));
+}
+
 void KickPage::resized()
 {
-    auto area = getLocalBounds().reduced (8);
+    auto area = getLocalBounds().reduced (kPad, 10);
 
     transportArea = area.removeFromTop (kTransportHeight);
     area.removeFromTop (kPageGap);
 
-    visualizerArea = area.removeFromTop (juce::jmin (kVisualizerHeight, area.getHeight() / 3));
-    area.removeFromTop (kPageGap);
-
     statusArea = area.removeFromBottom (kStatusHeight);
+    area.removeFromBottom (2);
 
-    // Transport: links die Knoepfe, rechts BPM und MASTER.
-    auto transport = transportArea;
-
-    playButton.setBounds (transport.removeFromLeft (62).reduced (1, 2));
-    transport.removeFromLeft (4);
-    loopButton.setBounds (transport.removeFromLeft (58).reduced (1, 2));
-    transport.removeFromLeft (4);
-    demoButton.setBounds (transport.removeFromLeft (104).reduced (1, 2));
-    transport.removeFromLeft (4);
-    dragButton.setBounds (transport.removeFromLeft (58).reduced (1, 2));
-
-    viewButton.setBounds (transport.removeFromRight (104).reduced (1, 2));
-    transport.removeFromRight (8);
-
-    if (keyChip != nullptr)
-    {
-        keyChip->setBounds (transport.removeFromRight (96).reduced (1, 3));
-        transport.removeFromRight (8);
-    }
-
-    auto masterCell = transport.removeFromRight (150);
-    masterLabel.setBounds (masterCell.removeFromTop (11));
-    masterSlider.setBounds (masterCell.removeFromTop (18));
-
-    transport.removeFromRight (8);
-
-    auto bpmCell = transport.removeFromRight (140);
-    bpmLabel.setBounds (bpmCell.removeFromTop (11));
-    bpmSlider.setBounds (bpmCell.removeFromTop (18));
+    layoutTransport();
 
     if (vis != nullptr)
-        vis->setBounds (visualizerArea);
-
-    // Style-Sidebar links neben dem Kartenbereich (B-82). Der Kartenbereich
-    // behaelt mindestens 480 px, damit zwei Karten nebeneinander passen.
-    if (sidebar != nullptr)
     {
-        const int sidebarWidth = juce::jlimit (0, 210, juce::jmax (0, area.getWidth() - 480));
-        sidebarArea = area.removeFromLeft (sidebarWidth);
-
-        if (sidebarWidth > 0)
+        // Links die Style-Leiste, rechts Visualiser ueber dem Kartenraster.
+        if (sidebar != nullptr)
         {
+            sidebarArea = area.removeFromLeft (sidebar->preferredWidth());
             area.removeFromLeft (kPageGap);
             sidebar->setBounds (sidebarArea);
             sidebar->setVisible (true);
         }
+
+        const auto rows       = (KickState::kNumSlots + kColumns - 1) / kColumns;
+        const auto gridHeight = rows * SlotCard::kPreferredHeight + (rows + 1) * kCardGap;
+
+        const auto available = area.getHeight();
+        const auto visHeight = juce::jmax (kVisualizerMin, available - gridHeight - kPageGap);
+
+        if (available - gridHeight - kPageGap >= kVisualizerMin)
+        {
+            visualizerArea = area.removeFromTop (visHeight);
+            area.removeFromTop (kPageGap);
+        }
         else
         {
-            sidebar->setVisible (false);
+            // Wenig Platz: der Visualiser behaelt seine Mindesthoehe, das Raster scrollt.
+            visualizerArea = area.removeFromTop (juce::jmin (kVisualizerMin, available / 3));
+            area.removeFromTop (kPageGap);
         }
+
+        vis->setBounds (visualizerArea);
+
+        gridArea = area;
+        viewport.setBounds (gridArea);
+        layoutCards();
     }
-
-    viewport.setBounds (area);
-
-    layoutCards();
 }
 
 void KickPage::layoutCards()
@@ -805,7 +1191,7 @@ void KickPage::layoutCards()
     if (available <= 0)
         return;
 
-    const auto cardWidth = juce::jmax (220, (available - (kColumns + 1) * kCardGap) / kColumns);
+    const auto cardWidth = juce::jmax (120, (available - (kColumns - 1) * kCardGap) / kColumns);
     const auto rows      = (KickState::kNumSlots + kColumns - 1) / kColumns;
     const auto cardHeight = SlotCard::kPreferredHeight;
 
@@ -816,7 +1202,7 @@ void KickPage::layoutCards()
         const auto row = i / kColumns;
         const auto col = i % kColumns;
 
-        cards[(size_t) i]->setBounds (kCardGap + col * (cardWidth + kCardGap),
+        cards[(size_t) i]->setBounds (col * (cardWidth + kCardGap),
                                       kCardGap + row * (cardHeight + kCardGap),
                                       cardWidth, cardHeight);
     }
@@ -833,19 +1219,27 @@ void KickPage::paint (juce::Graphics& g)
     {
         const auto filled = proc.getNumFilledSlots();
 
-        juce::String info;
-        info << filled << "/12 Slots belegt  |  " << juce::String (proc.getBpm(), 1) << " BPM"
-             << "  |  Kick " << juce::String (proc.getKickLengthSeconds() * 1000.0, 0) << " ms"
-             << "  |  Latenz " << juce::String (proc.getLatencySamples()) << " Samples";
+        auto left = status;
 
-        g.setFont (ui::theme::smallFont());
-        g.setColour (ui::theme::textDim);
-        g.drawText (info, status, juce::Justification::centredLeft, true);
+        g.setFont (ui::theme::microFont());
+        g.setColour (ui::theme::inkFaint);
+        g.drawText (juce::String (filled) + " / 12 SLOTS BELEGT", left,
+                    juce::Justification::centredLeft, false);
+
+        g.drawText ("KICK " + juce::String (proc.getKickLengthSeconds() * 1000.0, 0) + " MS"
+                        + "     LATENZ " + juce::String (proc.getLatencySamples()) + " SMP",
+                    status, juce::Justification::centredRight, false);
         return;
     }
 
-    g.setFont (ui::theme::smallFont());
-    g.setColour (statusIsError ? ui::theme::error : ui::theme::textDim);
+    // Meldung mit farbigem Punkt davor: Fehler rot, sonst Akzent.
+    auto marker = status.removeFromLeft (16);
+
+    ui::paint::drawDot (g, { (float) marker.getX() + 3.0f, (float) marker.getCentreY() }, 5.0f,
+                    statusIsError ? ui::theme::error : ui::theme::accent);
+
+    g.setFont (ui::theme::strongAt (10.5f));
+    g.setColour (statusIsError ? ui::theme::error : ui::theme::inkDim);
     g.drawText (statusText, status, juce::Justification::centredLeft, true);
 }
 

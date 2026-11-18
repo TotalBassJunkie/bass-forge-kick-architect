@@ -131,7 +131,8 @@ void OverlayHost::resized()
 void OverlayHost::paint (juce::Graphics& g)
 {
     // Abdunkeln des Hintergrunds; das Overlay selbst liegt darueber.
-    g.fillAll (juce::Colours::black.withAlpha (0.55f));
+    // Warmes Schwarz statt neutralem Schwarz: sonst kippt die Szene ins Blau.
+    g.fillAll (juce::Colour (0xff050403).withAlpha (0.62f));
 }
 
 bool OverlayHost::keyPressed (const juce::KeyPress& key)

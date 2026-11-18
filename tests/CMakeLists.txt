@@ -105,6 +105,11 @@ target_sources(BFKA_Tests PRIVATE
     ../src/library/analysis/AnalysisJob.cpp
     ../src/ui/KnobHelpers.cpp
     ../src/ui/KeyChip.cpp
+    ../src/ui/BrandFonts.cpp
+    ../src/ui/BrandLookAndFeel.cpp
+    ../src/ui/UiPainting.cpp
+    ../src/ui/Icons.cpp
+    ../src/ui/IconButton.cpp
     ../src/core/Prefs.cpp
     ../src/engine/AlignEngine.cpp
     ../src/ui/StyleSidebar.cpp
@@ -166,6 +171,7 @@ target_compile_definitions(BFKA_Tests PRIVATE
 target_link_libraries(BFKA_Tests PRIVATE
     juce::juce_audio_utils
     juce::juce_dsp
+    BFKA_Assets
     Catch2::Catch2WithMain
     )
 

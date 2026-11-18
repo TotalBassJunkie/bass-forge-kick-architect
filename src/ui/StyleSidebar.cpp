@@ -12,14 +12,14 @@ namespace bfka
 
 namespace
 {
-    constexpr int kTitleHeight  = 20;
-    constexpr int kRollHeight   = 30;
+    constexpr int kPad          = 10;
+    constexpr int kHeaderHeight = 20;
+    constexpr int kRandomHeight = 30;
+    constexpr int kGroupLabel   = 14;
+    constexpr int kChaosHeight  = 24;
     constexpr int kAddHeight    = 24;
-    constexpr int kChaosHeight  = 22;
-    constexpr int kRowHeight    = 22;
-    constexpr int kLeftInset    = 9;   ///< Platz fuer die Akzentlinie
-    constexpr int kRightInset   = 8;
-    constexpr int kGap          = 4;
+    constexpr int kRowHeight    = 26;
+    constexpr int kGap          = 6;
 } // namespace
 
 // --- Listenmodell ----------------------------------------------------------
@@ -37,28 +37,50 @@ public:
         if (row < 0 || row >= owner.rowCount())
             return;
 
-        const auto isFree = (row == 0);
+        const auto isFree   = (row == 0);
         const auto isActive = (owner.rowStyleId (row) == owner.activeStyle());
+        const auto area     = juce::Rectangle<int> (0, 0, width, height);
 
-        auto area = juce::Rectangle<int> (0, 0, width, height);
-
+        // Zeilen-Flaechen: aktiv > Auswahl > Ruhe. Alles bleibt flach (Brand:
+        // keine Verlaeufe in Listen, keine Schatten).
         if (isActive)
         {
-            g.setColour (owner.accent().withAlpha (0.22f));
+            g.setColour (ui::theme::surfaceRaised);
             g.fillRect (area);
+
             g.setColour (owner.accent());
-            g.fillRect (area.getX(), area.getY(), 3, area.getHeight());
+            g.fillRect (area.getX(), area.getY(), 2, area.getHeight());
         }
         else if (rowIsSelected)
         {
-            g.setColour (ui::theme::panel.withAlpha (0.9f));
+            g.setColour (ui::theme::surface);
             g.fillRect (area);
         }
 
-        g.setColour (isActive ? ui::theme::text : ui::theme::textDim);
-        g.setFont (isFree ? ui::theme::cardTitleFont() : ui::theme::bodyFont());
-        g.drawText (owner.rowName (row), area.reduced (6, 0),
-                    juce::Justification::centredLeft, true);
+        // Trennlinie nur zwischen Stil-Zeilen, nicht ueber FREE BUILD.
+        if (! isFree)
+        {
+            g.setColour (ui::theme::hairline.withAlpha (0.55f));
+            g.fillRect (area.getX() + 10, area.getBottom() - 1, width - 14, 1);
+        }
+
+        const auto colour = isActive ? ui::theme::ink
+                                     : (isFree ? ui::theme::inkDim : ui::theme::inkFaint);
+
+        g.setFont (isFree ? ui::theme::trackedFont (9.5f, 0.14f)
+                          : ui::theme::bodyAt (11.5f));
+        g.setColour (colour);
+        g.drawText (owner.rowName (row), area.reduced (12, 0).withTrimmedRight (6),
+                    juce::Justification::centredLeft, false);
+
+        if (isActive)
+        {
+            // Punkt rechts: zeigt die aktive Zeile auch bei gescrollter Liste.
+            g.setColour (owner.accent());
+            g.fillEllipse (juce::Rectangle<float> (4.0f, 4.0f)
+                               .withCentre ({ (float) area.getRight() - 12.0f,
+                                              (float) area.getCentreY() }));
+        }
     }
 
     void listBoxItemClicked (int row, const juce::MouseEvent&) override
@@ -98,28 +120,52 @@ StyleSidebar::StyleSidebar()
     listModel = std::make_unique<StyleListModel> (*this);
     list.setModel (listModel.get());
     list.setRowHeight (kRowHeight);
-    list.setColour (juce::ListBox::backgroundColourId, ui::theme::panelAlt);
-    list.setColour (juce::ListBox::outlineColourId, ui::theme::grid);
-    list.setOutlineThickness (1);
+    list.setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
+    list.setColour (juce::ListBox::outlineColourId, juce::Colours::transparentBlack);
+    list.setOutlineThickness (0);
+    list.setRowSelectedOnMouseDown (true);
     addAndMakeVisible (list);
 
-    rollButton.onClick = [this]
+    // Ohne genres.json bleibt die Liste bis auf FREE BUILD leer. Das ist ein
+    // Zustand, kein Fehler - der Hinweis sagt, was fehlt, statt eine leere
+    // Flaeche zu zeigen.
+    emptyHint.setText ("Noch keine Styles installiert.", juce::dontSendNotification);
+    emptyHint.setFont (ui::theme::bodyAt (10.5f));
+    emptyHint.setColour (juce::Label::textColourId, ui::theme::inkFaint);
+    emptyHint.setJustificationType (juce::Justification::topLeft);
+    emptyHint.setInterceptsMouseClicks (false, false);
+    addChildComponent (emptyHint);
+
+    randomizeButton.setActiveColour (ui::theme::accent);
+    randomizeButton.setGlyphSize (13.0f);
+    randomizeButton.setTooltip ("Style-Regeln auf die Slots wuerfeln");
+    randomizeButton.onClick = [this]
     {
         if (onRandomizeRequested)
             onRandomizeRequested();
     };
-    addAndMakeVisible (rollButton);
+    addAndMakeVisible (randomizeButton);
 
-    // "+ ADD STYLE" hat (noch) keinen Callback im Vertrag; der Knopf bleibt sichtbar.
+    // "+ ADD STYLE" hat (noch) keinen Callback im Vertrag; der Knopf bleibt
+    // sichtbar, ist aber als "nicht verbunden" gezeichnet (deaktiviert).
+    addStyleButton.setEnabled (false);
+    addStyleButton.setTooltip ("Eigene Styles anlegen (folgt mit dem Style-Editor)");
+    addStyleButton.setColour (juce::TextButton::buttonColourId, ui::theme::surfaceDeep);
+    addStyleButton.setColour (juce::TextButton::textColourOffId, ui::theme::inkFaint);
     addAndMakeVisible (addStyleButton);
+
+    // CHAOS startet aus: die vier Bereiche sind im Modell voreingestellt true,
+    // die Engine dahinter ist aber noch nicht angebunden. Ein Schalter, der
+    // "an" zeigt und nichts tut, waere eine Luege im UI.
+    chaosFlags = ChaosFlags { false, false, false, false };
 
     auto setupChaos = [this] (juce::TextButton& button, bool ChaosFlags::* flag)
     {
         button.setClickingTogglesState (true);
-        button.setColour (juce::TextButton::buttonColourId, ui::theme::panelDeep);
+        button.setColour (juce::TextButton::buttonColourId, ui::theme::surfaceDeep);
         button.setColour (juce::TextButton::buttonOnColourId, ui::theme::accent);
-        button.setColour (juce::TextButton::textColourOffId, ui::theme::textDim);
-        button.setColour (juce::TextButton::textColourOnId, ui::theme::background);
+        button.setColour (juce::TextButton::textColourOffId, ui::theme::inkFaint);
+        button.setColour (juce::TextButton::textColourOnId, ui::theme::onAccent);
 
         button.setToggleState (chaosFlags.*flag, juce::dontSendNotification);
 
@@ -142,19 +188,11 @@ StyleSidebar::StyleSidebar()
     setupChaos (chaosStretch, &ChaosFlags::stretch);
     setupChaos (chaosChain,   &ChaosFlags::fxChain);
     setupChaos (chaosModules, &ChaosFlags::fxModules);
-
-    addStyleButton.setColour (juce::TextButton::buttonColourId, ui::theme::panelDeep);
-    addStyleButton.setColour (juce::TextButton::textColourOffId, ui::theme::textDim);
-
-    rollButton.setColour (juce::TextButton::buttonColourId, ui::theme::accent);
-    rollButton.setColour (juce::TextButton::textColourOffId, ui::theme::background);
 }
 
 StyleSidebar::~StyleSidebar()
 {
     // Das Listenmodell haelt eine Referenz auf *this; vor dem Abbau abhaengen.
-    // listModel selbst wird danach automatisch abgebaut (Mitglieder in
-    // umgekehrter Reihenfolge, also erst `list`).
     list.setModel (nullptr);
 }
 
@@ -182,6 +220,8 @@ void StyleSidebar::setModel (const StyleModel* model, const UserStyles* userStyl
                                                               : userStyle.id);
         }
     }
+
+    emptyHint.setVisible (styleIds.empty());
 
     if (listModel != nullptr)
         list.updateContent();
@@ -227,7 +267,7 @@ juce::String StyleSidebar::activeStyle() const
 void StyleSidebar::setAccentFor (juce::Colour accent)
 {
     accentColour = accent;
-    list.setColour (juce::ListBox::backgroundColourId, ui::theme::panelAlt);
+    randomizeButton.setActiveColour (accent);
     repaint();
 }
 
@@ -285,64 +325,90 @@ int StyleSidebar::preferredWidth() const noexcept
 
 void StyleSidebar::paint (juce::Graphics& g)
 {
-    g.fillAll (ui::theme::panelAlt);
+    const auto bounds = getLocalBounds().toFloat();
 
-    // Linke Akzentlinie.
-    g.setColour (accentColour);
-    g.fillRect (0, 0, 3, getHeight());
+    // Leiste liegt eine Stufe ueber dem Seitenhintergrund, mit Haarlinie rechts.
+    g.setColour (ui::theme::surfaceAlt);
+    g.fillRect (bounds);
 
-    auto r = getLocalBounds();
-    r.removeFromLeft (kLeftInset);
-    r.removeFromRight (kRightInset);
-    r.removeFromTop (6);
+    g.setColour (ui::theme::hairline);
+    g.fillRect (juce::Rectangle<float> (bounds.getRight() - 1.0f, bounds.getY(), 1.0f,
+                                        bounds.getHeight()));
 
-    g.setColour (ui::theme::text);
+    auto area = getLocalBounds().reduced (kPad, kPad - 2);
+
+    // --- Kopfzeile: "STYLE" links, Roll-Zaehler rechts --------------------
+    auto header = area.removeFromTop (kHeaderHeight);
+
     g.setFont (ui::theme::sectionFont());
-    g.drawText ("STYLE", r.removeFromTop (kTitleHeight),
-                juce::Justification::centredLeft, false);
+    g.setColour (ui::theme::inkDim);
+    g.drawText ("STYLE", header, juce::Justification::centredLeft, false);
 
-    // Roll-Zaehler unten rechts, mit eigenem Hintergrund gegen die Liste.
-    const auto footer = juce::Rectangle<int> (getWidth() - kRightInset - 70,
-                                              getHeight() - 18, 70, 16);
-    g.setColour (ui::theme::panelAlt);
-    g.fillRect (footer);
-    g.setColour (ui::theme::textDim);
-    g.setFont (ui::theme::smallFont());
-    g.drawText ("ROLLS " + juce::String (rollCounter), footer,
+    g.setFont (ui::theme::microFont());
+    g.setColour (rollCounter > 0 ? ui::theme::accentText : ui::theme::inkFaint);
+    g.drawText ("ROLLS " + juce::String (rollCounter), header,
                 juce::Justification::centredRight, false);
+
+    area.removeFromTop (kGap);
+
+    // --- CHAOS-Gruppenlabel (die Knoepfe selbst sind Kinder) --------------
+    area.removeFromTop (kRandomHeight + kGap + 2);
+    area.removeFromTop (kGroupLabel);
+    area.removeFromTop (2 * kChaosHeight + kGap + kGap);
+
+    // --- Listenkopf -------------------------------------------------------
+    auto listHeader = area.removeFromTop (16);
+
+    g.setFont (ui::theme::microFont());
+    g.setColour (ui::theme::inkFaint);
+    g.drawText ("STYLES", listHeader, juce::Justification::centredLeft, false);
+
+    g.setColour (ui::theme::hairline);
+    g.fillRect (juce::Rectangle<float> ((float) listHeader.getX(),
+                                        (float) listHeader.getBottom(), (float) listHeader.getWidth(),
+                                        1.0f));
 }
 
 void StyleSidebar::resized()
 {
-    auto r = getLocalBounds();
-    r.removeFromLeft (kLeftInset);
-    r.removeFromRight (kRightInset);
-    r.removeFromTop (6);
+    auto area = getLocalBounds().reduced (kPad, kPad - 2);
 
-    r.removeFromTop (kTitleHeight);   // Titel wird in paint() gezeichnet
-    r.removeFromTop (kGap);
+    area.removeFromTop (kHeaderHeight);
+    area.removeFromTop (kGap);
 
-    rollButton.setBounds (r.removeFromTop (kRollHeight));
-    r.removeFromTop (kGap);
-    addStyleButton.setBounds (r.removeFromTop (kAddHeight));
-    r.removeFromTop (kGap + 2);
+    randomizeButton.setBounds (area.removeFromTop (kRandomHeight));
+    area.removeFromTop (kGap + 2);
 
-    const auto halfWidth = (r.getWidth() - kGap) / 2;
+    // Gruppenlabel "CHAOS" wird gemalt; hier nur Platz reservieren.
+    area.removeFromTop (kGroupLabel);
+    area.removeFromTop (2);
 
-    auto chaosRowOne = r.removeFromTop (kChaosHeight);
-    chaosPitch.setBounds (chaosRowOne.removeFromLeft (halfWidth));
-    chaosStretch.setBounds (chaosRowOne.removeFromRight (halfWidth));
+    const auto halfWidth = (area.getWidth() - 4) / 2;
+    const auto placeChaos = [&area, halfWidth] (juce::TextButton& left, juce::TextButton& right)
+    {
+        auto row = area.removeFromTop (kChaosHeight);
 
-    r.removeFromTop (kGap);
+        left.setBounds (row.removeFromLeft (halfWidth));
+        right.setBounds (row.removeFromRight (halfWidth));
+    };
 
-    auto chaosRowTwo = r.removeFromTop (kChaosHeight);
-    chaosChain.setBounds (chaosRowTwo.removeFromLeft (halfWidth));
-    chaosModules.setBounds (chaosRowTwo.removeFromRight (halfWidth));
+    placeChaos (chaosPitch, chaosStretch);
+    area.removeFromTop (4);
+    placeChaos (chaosChain, chaosModules);
 
-    r.removeFromTop (kGap + 2);
+    area.removeFromTop (kGap + 2);
 
-    // Rest fuer die Liste; der Roll-Zaehler liegt unten rechts darueber.
-    list.setBounds (r.withTrimmedBottom (18));
+    // Listenkopf + Liste + "+ ADD STYLE" unten.
+    area.removeFromTop (16);
+    area.removeFromTop (2);
+
+    addStyleButton.setBounds (area.removeFromBottom (kAddHeight));
+    area.removeFromBottom (kGap);
+
+    list.setBounds (area);
+
+    // Hinweis sitzt unter der FREE-BUILD-Zeile, nicht darueber.
+    emptyHint.setBounds (area.withTrimmedTop (kRowHeight + 6).withTrimmedLeft (10));
 }
 
 } // namespace bfka

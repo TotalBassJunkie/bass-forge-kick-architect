@@ -5,6 +5,56 @@ Laufendes Protokoll. Neueste Einträge oben. Format:
 
 ---
 
+## 2026-11-18 — B-160: Brand-Kit und Neubau der Oberflaeche
+
+**Erledigt**
+
+* **Brand Kit übernommen**: Farben, Formen und Schriften von
+  <https://bass-forge-records.com/> (aktives Landing-Design: warmes Schwarz
+  `#0b0908`, Crimson `#c4362a`, Radius 2 px, Labels mit Sperrsatz).
+  Dokumentiert in `docs/specs/ui-brand.md`, Tokens in `src/ui/UiTheme.h`.
+* **Logo eingebettet** (`resources/brand/`, `juce_add_binary_data`). Das
+  Original ist dunkelrot/schwarz und verschwindet auf dem Plugin-Grund; es gibt
+  daher zwei Silhouetten (hell, crimson) plus die Originalfarben für helle
+  Flaechen. Das Logo steht in der Kopfleiste und als Wasserzeichen in den
+  Leerzustaenden.
+* **Schriften eingebettet**: Archivo 400/500/600/700 und Bebas Neue, per
+  WOFF→TTF-Konverter aus den Google-Fonts-Subsetts gebaut (OFL, Lizenztexte
+  liegen dabei).
+* **`BrandLookAndFeel`**: ein LookAndFeel für Knoepfe, Regler, Comboboxen,
+  Menües, Scrollbars, Tooltips und Textfelder. Ohne ihn zeichnete JUCE alles im
+  Studio-Default - das war der Hauptgrund für den „generischen" Eindruck.
+* **Vektor-Icons** (`src/ui/Icons.*`) und `IconButton` statt Text- und
+  Unicode-Symbolen.
+* **Editor neu gebaut**: Kopfleiste mit Logo, Wortmarke, Seiten-Tabs und
+  Preset-Leiste (Name, Zurueck/Weiter, öffnet den Preset-Manager),
+  Fusszeile mit Markenzeile/Version/MIDI-Note. Fenster frei skalierbar
+  (1.100×700 bis 2.400×1.600, Standard 1.280×840).
+* **KICK-Seite neu gebaut**: Transportzeile mit Icon-Knoepfen, großer
+  Visualiser (Summenkurve über den Parts-Lanes, Raster, Pegelskala, Zeitlineal,
+  Ablaufnadel), Raster aus 6×2 Slot-Karten, Statuszeile.
+* **Slot-Karte neu gebaut**: Rollenband mit Rollenfarbe, zwei Reglerseiten
+  (VOL/PITCH/STRETCH bzw. TRIM/FADES), Fahnenzeile mit Icon-Knoepfen, leere
+  Slots gedämpft.
+* **Style-Leiste neu gebaut**: RANDOMIZE als Hauptaktion, CHAOS startet aus,
+  Stil-Liste mit aktivem Marker, Hinweis wenn keine Styles installiert sind.
+* **FX-Seite neu gebaut**: Werkzeugleiste gruppiert, Kettenliste mit
+  Platznummern, `+ ADD MODULE` als Auswahlmenü statt zwölf gestapelter Knöpfe,
+  Leerzustand, Fusszeile mit Modulzahl und Latenz.
+* **Fehler behoben**: `inline const Colour textDim = inkDim;` kam in einer
+  Übersetzungseinheit als `0x00000000` an (Reihenfolge der dynamischen
+  Initialisierung). Deshalb waren drei Knöpfe der FX-Seite ohne Schrift. Jede
+  Farbe wird jetzt direkt aus einem `constexpr uint32` gebaut.
+* **Test**: `KeyChip` behält seine Vertragsbreite 96 px (der Test prüft sie).
+
+**Gates:** Debug und Release grün, **533 Testfälle / 540.929 Assertions**.
+
+**Offen (bewusst nicht in diesem Schritt):** Overlays (Library, Presets,
+Setup, Add Part) und die Modul-Editoren erben Tokens und LookAndFeel, sind aber
+noch nicht neu gestaltet. Details in `docs/specs/ui-brand.md`, Abschnitt 6.
+
+---
+
 ## 2026-11-18 — Nacht-Lauf, UI-Integration und Abschluss
 
 **Erledigt**

@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "ui/FxChainModel.h"
+#include "ui/IconButton.h"
 #include "ui/ModuleCard.h"
 
 namespace bfka
@@ -93,10 +94,13 @@ private:
     juce::TextButton demoButton   { "FX-DEMO" };
     juce::TextButton loopButton   { "LOOP" };
 
-    juce::TextButton saveModuleButton { "SAVE MODULE" };
-    juce::TextButton loadModuleButton { "LOAD MODULE" };
+    juce::TextButton saveModuleButton { "SAVE" };
+    juce::TextButton loadModuleButton { "LOAD" };
 
-    juce::OwnedArray<juce::TextButton> addButtons;
+    ui::IconButton addModuleButton { ui::icons::Glyph::plus, "ADD MODULE" };
+
+    /** Auswahlmenue der verfuegbaren Modultypen (ersetzt zwoelf Einzelknoepfe). */
+    void showAddModuleMenu();
 
     /** Datei-Dialog (nur einer gleichzeitig; JUCE-Vertrag). */
     std::unique_ptr<juce::FileChooser> chooser;
@@ -116,6 +120,9 @@ private:
     juce::Rectangle<int> modulePresetArea;
     juce::Rectangle<int> moduleLabelArea;
     juce::Rectangle<int> statusArea;
+
+    /** Fusszeile der Seite: Modulzahl und Latenz rechts, Meldung links. */
+    juce::Rectangle<int> footerArea;
 
     int selectedSlot = -1;
 

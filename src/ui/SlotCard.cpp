@@ -3,6 +3,7 @@
 #include <cmath>
 
 #include "plugin/PluginProcessor.h"
+#include "ui/UiPainting.h"
 #include "ui/UiTheme.h"
 
 namespace bfka
@@ -10,64 +11,11 @@ namespace bfka
 
 namespace
 {
-    constexpr int kBandHeight    = 16;
-    constexpr int kNameHeight    = 20;
-    constexpr int kFlagsHeight   = 20;
-    constexpr int kWaveHeight    = 30;
-    constexpr int kCaptionHeight = 12;
-    constexpr int kBigKnobRow    = 74;
-    constexpr int kSmallKnobRow  = 64;
-
-    /** Luft zwischen den Bloecken, damit sich Beschriftungen nicht beruehren. */
-    constexpr int kRowGap = 5;
-
-    /** Groesse der drei grossen und der vier Detailregler. */
-    constexpr size_t kBigKnobCount = 3;
-
-    /** Farbe des Rollenbandes. */
-    juce::Colour colourForRole (Role role) noexcept
-    {
-        switch (role)
-        {
-            case Role::punch:           return ui::theme::accent;
-            case Role::crunch:          return ui::theme::warn;
-            case Role::rumble:          return ui::theme::bandLow;
-            case Role::click:           return ui::theme::bandHigh;
-            case Role::top:             return ui::theme::bandMid;
-            case Role::punchEnhancer:   return ui::theme::accent.brighter (0.25f);
-            case Role::rumbleEnhancer:  return ui::theme::bandLow.brighter (0.25f);
-            case Role::schranzEnhancer: return juce::Colour (0xffa06ce0);
-            case Role::none:            break;
-        }
-
-        return ui::theme::textDim;
-    }
-
-    void styleKnob (juce::Slider& slider)
-    {
-        slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-        slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 54, 12);
-        slider.setColour (juce::Slider::rotarySliderFillColourId, ui::theme::accent);
-        slider.setColour (juce::Slider::rotarySliderOutlineColourId, ui::theme::grid);
-        slider.setColour (juce::Slider::textBoxTextColourId, ui::theme::text);
-        slider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
-    }
-
-    void styleButton (juce::TextButton& button, juce::Colour fill, juce::Colour text)
-    {
-        button.setColour (juce::TextButton::buttonColourId, fill);
-        button.setColour (juce::TextButton::textColourOffId, text);
-        button.setColour (juce::TextButton::textColourOnId, ui::theme::text);
-    }
-
-    /** Schaltet einen Knopf sichtbar um. */
-    void showToggleState (juce::TextButton& button, bool on, juce::Colour onColour)
-    {
-        button.setColour (juce::TextButton::buttonColourId,
-                          on ? onColour.withAlpha (0.45f) : ui::theme::panelAlt);
-        button.setColour (juce::TextButton::textColourOffId,
-                          on ? ui::theme::text : ui::theme::textDim);
-    }
+    constexpr int kBandHeight  = 20;
+    constexpr int kNameHeight  = 22;
+    constexpr int kFlagsHeight = 24;
+    constexpr int kPad         = 8;
+    constexpr int kGap         = 5;
 
     /** Normalisierter APVTS-Wert (0, wenn der Parameter fehlt). */
     float readParam (PluginProcessor& proc, const juce::String& id)
@@ -77,6 +25,16 @@ namespace
 
         return 0.0f;
     }
+
+    void styleKnob (juce::Slider& slider)
+    {
+        slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+        // Kein JUCE-Textfeld: Wert und Beschriftung zeichnet die Karte selbst,
+        // damit Typografie und Abstaende zum Raster passen.
+        slider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+        slider.setColour (juce::Slider::rotarySliderFillColourId, ui::theme::accent);
+        slider.setColour (juce::Slider::rotarySliderOutlineColourId, ui::theme::hairline);
+    }
 } // namespace
 
 SlotCard::SlotCard (PluginProcessor& processor, int slot, Listener& owner)
@@ -85,76 +43,102 @@ SlotCard::SlotCard (PluginProcessor& processor, int slot, Listener& owner)
       slotIndex_ (slot)
 {
     buildControls();
-    setSize (320, kPreferredHeight);
+    setSize (180, kPreferredHeight);
 }
 
 SlotCard::~SlotCard() = default;
 
 void SlotCard::buildControls()
 {
-    styleButton (loadButton, ui::theme::panel.brighter (0.15f), ui::theme::text);
+    // --- Rollenband: Schalter fuer die zweite Reglerseite ------------------
+    pageButton.setStyle (ui::IconButton::Style::bare);
+    pageButton.setGlyphColour (ui::theme::inkDim);
+    pageButton.setGlyphSize (11.0f);
+    pageButton.setTooltip ("Zweite Reglerseite: TRIM und FADES");
+    pageButton.onClick = [this]
+    {
+        setPage ((page + 1) % pageCount());
+    };
+    addAndMakeVisible (pageButton);
+
+    // --- Namenszeile: Laden und Loeschen ---------------------------------
+    loadButton.setStyle (ui::IconButton::Style::bare);
+    loadButton.setGlyphSize (12.0f);
     loadButton.setTooltip ("Sample in diesen Slot laden");
     loadButton.onClick = [this] { cardOwner.slotCardLoadRequested (slotIndex_); };
     addAndMakeVisible (loadButton);
 
-    styleButton (clearButton, ui::theme::panelAlt, ui::theme::textDim);
+    clearButton.setStyle (ui::IconButton::Style::bare);
+    clearButton.setGlyphSize (12.0f);
+    clearButton.setActiveColour (ui::theme::error);
     clearButton.setTooltip ("Slot leeren");
     clearButton.onClick = [this] { cardOwner.slotCardClearRequested (slotIndex_); };
     addAndMakeVisible (clearButton);
 
-    // MUTE und SOLO sind Slot-Parameter (APVTS), LOCK und P gehoeren dem Zustand.
-    for (auto* button : { &muteButton, &soloButton, &lockButton, &keyButton })
-    {
-        styleButton (*button, ui::theme::panelAlt, ui::theme::textDim);
-        addAndMakeVisible (*button);
-    }
-
-    muteButton.setTooltip ("Slot stumm schalten");
-    soloButton.setTooltip ("Nur diesen Slot spielen");
-
-    for (auto* button : { &muteButton, &soloButton })
-    {
-        const auto suffix = button == &muteButton ? juce::String ("mute") : juce::String ("solo");
-
-        button->onClick = [this, suffix]
-        {
-            const auto id = "l" + juce::String (slotIndex_) + "_" + suffix;
-            const auto* desc = ParameterRegistry::get().find (id);
-
-            if (desc == nullptr)
-                return;
-
-            writeParam (*desc, readParam (proc, id) >= 0.5f ? 0.0 : 1.0);
-            refreshFlags (proc.captureState());
-            repaint();
-        };
-    }
-
-    lockButton.setTooltip ("Slot gegen Randomizer/Stilwechsel sperren");
-    lockButton.onClick = [this]
+    // --- Fahnen ----------------------------------------------------------
+    lockFlag.setTooltip ("Slot gegen Randomizer und Stilwechsel sperren");
+    lockFlag.setActiveColour (ui::theme::accent);
+    lockFlag.onClick = [this]
     {
         proc.setSlotLocked (slotIndex_, ! locked);
         locked = ! locked;
+        lockFlag.setToggleState (locked, juce::dontSendNotification);
         repaint();
         cardOwner.slotCardChanged (slotIndex_);
     };
+    addAndMakeVisible (lockFlag);
 
-    keyButton.setTooltip ("KEY TRACK: Slot folgt der MIDI-Note");
-    keyButton.onClick = [this]
+    muteFlag.setTooltip ("Slot stumm schalten");
+    muteFlag.setActiveColour (ui::theme::error);
+    muteFlag.onClick = [this]
+    {
+        const auto id = "l" + juce::String (slotIndex_) + "_mute";
+        const auto* desc = ParameterRegistry::get().find (id);
+
+        if (desc == nullptr)
+            return;
+
+        writeParam (*desc, readParam (proc, id) >= 0.5f ? 0.0 : 1.0);
+        refreshFlags (proc.captureState());
+        repaint();
+        cardOwner.slotCardChanged (slotIndex_);
+    };
+    addAndMakeVisible (muteFlag);
+
+    soloFlag.setTooltip ("Nur diesen Slot spielen");
+    soloFlag.setActiveColour (ui::theme::ok);
+    soloFlag.onClick = [this]
+    {
+        const auto id = "l" + juce::String (slotIndex_) + "_solo";
+        const auto* desc = ParameterRegistry::get().find (id);
+
+        if (desc == nullptr)
+            return;
+
+        writeParam (*desc, readParam (proc, id) >= 0.5f ? 0.0 : 1.0);
+        refreshFlags (proc.captureState());
+        repaint();
+        cardOwner.slotCardChanged (slotIndex_);
+    };
+    addAndMakeVisible (soloFlag);
+
+    keyFlag.setTooltip ("KEY TRACK: Slot folgt der gespielten MIDI-Note");
+    keyFlag.setActiveColour (ui::theme::warn);
+    keyFlag.onClick = [this]
     {
         proc.setSlotKeyTracked (slotIndex_, ! keyTracked);
         keyTracked = ! keyTracked;
+        keyFlag.setToggleState (keyTracked, juce::dontSendNotification);
         repaint();
         cardOwner.slotCardChanged (slotIndex_);
     };
+    addAndMakeVisible (keyFlag);
 
-    // --- Regler -----------------------------------------------------------
-    // Zwei Reihen: die drei grossen Regler der Slot-Karte, darunter die
-    // Detailregler (Trims und Fades) aus dem Referenzformat.
-    static const char* const bigIds[] { "vol", "pitch", "stretch" };
-    static const char* const smallIds[] { "trimstart", "trimend", "fadein", "fadeout" };
+    // --- Regler ----------------------------------------------------------
+    static const char* const primaryIds[]   { "vol", "pitch", "stretch" };
+    static const char* const secondaryIds[] { "trimstart", "trimend", "fadein", "fadeout" };
 
-    const auto addKnob = [this] (const juce::String& suffix)
+    const auto addKnob = [this] (const juce::String& suffix, bool isPrimary)
     {
         const auto id = "l" + juce::String (slotIndex_) + "_" + suffix;
         const auto* desc = ParameterRegistry::get().find (id);
@@ -164,16 +148,17 @@ void SlotCard::buildControls()
 
         Knob knob;
         knob.desc = desc;
+        knob.primary = isPrimary;
         knob.slider = std::make_unique<juce::Slider>();
 
         auto& slider = *knob.slider;
         styleKnob (slider);
+
         // ID = Parameter-ID: macht die Regler fuer Tests und Accessibility greifbar.
         slider.setComponentID (id);
 
         // Kein Raster: der Wert ist normalisiert (0..1), ein Intervall wuerde ihn
-        // auf 4 Stellen runden — bei dB waere das ein sichtbarer Anzeigefehler
-        // ("-0.00 dB" statt "0.00 dB").
+        // auf 4 Stellen runden — bei dB waere das ein sichtbarer Anzeigefehler.
         slider.setRange (0.0, 1.0, 0.0);
         slider.setDoubleClickReturnValue (true, desc->normalisedDefault());
         slider.setValue (readParam (proc, id), juce::dontSendNotification);
@@ -182,25 +167,47 @@ void SlotCard::buildControls()
         slider.textFromValueFunction = [desc] (double v) { return desc->format ((float) v); };
         slider.updateText();
 
-        // Der Slider bleibt an derselben Adresse (unique_ptr wird nur verschoben),
-        // deshalb genuegt der rohe Zeiger im Lambda.
         auto* const sliderPointer = &slider;
 
         slider.onValueChange = [this, desc, sliderPointer]
         {
             writeParam (*desc, sliderPointer->getValue());
+            repaint();
             cardOwner.slotCardChanged (slotIndex_);
         };
 
-        addAndMakeVisible (slider);
+        addChildComponent (slider);   // Sichtbarkeit steuert die Seite
         knobs.push_back (std::move (knob));
     };
 
-    for (const auto* suffix : bigIds)
-        addKnob (suffix);
+    for (const auto* suffix : primaryIds)
+        addKnob (suffix, true);
 
-    for (const auto* suffix : smallIds)
-        addKnob (suffix);
+    for (const auto* suffix : secondaryIds)
+        addKnob (suffix, false);
+
+    setPage (0);
+}
+
+void SlotCard::setPage (int newPage)
+{
+    page = juce::jlimit (0, pageCount() - 1, newPage);
+
+    for (auto& knob : knobs)
+    {
+        if (knob.slider == nullptr)
+            continue;
+
+        const auto visible = (knob.primary && page == 0) || (! knob.primary && page == 1);
+        knob.slider->setVisible (visible);
+    }
+
+    // Chevron zeigt an, dass es weitergeht: zugeklappt = runter, offen = hoch.
+    pageButton.setGlyph (page == 0 ? ui::icons::Glyph::chevronDown
+                                   : ui::icons::Glyph::chevronUp);
+
+    resized();
+    repaint();
 }
 
 void SlotCard::writeParam (const ParamDesc& desc, double normalised)
@@ -216,13 +223,15 @@ void SlotCard::refreshFlags (const KickState& state)
 {
     const auto prefix = "l" + juce::String (slotIndex_) + "_";
 
-    showToggleState (muteButton, readParam (proc, prefix + "mute") >= 0.5f, ui::theme::error);
-    showToggleState (soloButton, readParam (proc, prefix + "solo") >= 0.5f, ui::theme::ok);
-    showToggleState (lockButton, state.isLocked (slotIndex_), ui::theme::accent);
-    showToggleState (keyButton, state.isKeyTracked (slotIndex_), ui::theme::bandHigh);
-
     locked     = state.isLocked (slotIndex_);
     keyTracked = state.isKeyTracked (slotIndex_);
+    muted      = readParam (proc, prefix + "mute") >= 0.5f;
+    soloed     = readParam (proc, prefix + "solo") >= 0.5f;
+
+    lockFlag.setToggleState (locked, juce::dontSendNotification);
+    muteFlag.setToggleState (muted, juce::dontSendNotification);
+    soloFlag.setToggleState (soloed, juce::dontSendNotification);
+    keyFlag.setToggleState (keyTracked, juce::dontSendNotification);
 }
 
 void SlotCard::refreshKnobs()
@@ -242,7 +251,6 @@ void SlotCard::refreshKnobs()
         if (std::abs ((float) slider.getValue() - value) > 1.0e-4f)
             slider.setValue (value, juce::dontSendNotification);
 
-        // `textFromValueFunction` wirkt erst beim naechsten Text-Update.
         slider.updateText();
     }
 }
@@ -254,23 +262,14 @@ void SlotCard::refresh (const KickState& state)
     stateHasSample = sample.has_value() && sample->isValid();
     sampleName     = stateHasSample ? sample->fileName : juce::String();
     role           = state.getRole (slotIndex_);
-    roleText       = roleToString (role);
     sampleLength   = proc.getSlotEnvelope (slotIndex_).lengthSeconds;
 
-    if (stateHasSample)
-        detailText = sampleLength > 0.0
-                         ? juce::String (sampleLength * 1000.0, 0) + " ms"
-                         : juce::String ("-");
-    else
-        detailText = "leer";
+    detailText = stateHasSample
+                     ? (sampleLength > 0.0 ? juce::String (sampleLength * 1000.0, 0) + " ms"
+                                           : juce::String ("-"))
+                     : juce::String ("LEER");
 
-    // Anzeige-Werte fuer die Wellenform (kein Zustandslesen beim Zeichnen).
     const auto prefix = "l" + juce::String (slotIndex_) + "_";
-
-    trimStartPercent = state.getParam (prefix + "trimstart") * 100.0f;
-    trimEndPercent   = state.getParam (prefix + "trimend") * 100.0f;
-    fadeInPercent    = state.getParam (prefix + "fadein") * 100.0f;
-    fadeOutPercent   = state.getParam (prefix + "fadeout") * 100.0f;
 
     if (const auto* volume = ParameterRegistry::get().find (prefix + "vol"))
         volumeDb = volume->toEngineering (state.getParam (volume->id));
@@ -279,7 +278,22 @@ void SlotCard::refresh (const KickState& state)
     refreshKnobs();
 
     clearButton.setEnabled (stateHasSample);
-    clearButton.setAlpha (stateHasSample ? 1.0f : 0.4f);
+    clearButton.setAlpha (stateHasSample ? 1.0f : 0.35f);
+
+    // Ein leerer Slot soll nicht mit einem belegten um Aufmerksamkeit
+    // konkurrieren: Regler und Fahnen werden gedaempft, nicht versteckt
+    // (die Parameter gelten weiter und bleiben bedienbar).
+    const auto contentAlpha = stateHasSample ? 1.0f : 0.45f;
+
+    for (auto& knob : knobs)
+        if (knob.slider != nullptr)
+            knob.slider->setAlpha (contentAlpha);
+
+    loadButton.setAlpha (stateHasSample ? 0.75f : 1.0f);
+    lockFlag.setAlpha (contentAlpha);
+    muteFlag.setAlpha (contentAlpha);
+    soloFlag.setAlpha (contentAlpha);
+    keyFlag.setAlpha (contentAlpha);
 
     repaint();
 }
@@ -289,212 +303,195 @@ void SlotCard::refresh (const KickState& state)
 // ---------------------------------------------------------------------------
 void SlotCard::paintBand (juce::Graphics& g, juce::Rectangle<int> area) const
 {
-    const auto colour = colourForRole (role);
+    const auto accent = ui::paint::roleColour (role);
+    const auto band   = area.toFloat();
 
-    g.setColour (colour.withAlpha (stateHasSample ? 0.30f : 0.12f));
-    g.fillRoundedRectangle (area.toFloat(), 4.0f);
+    // Grundflaeche des Bandes
+    g.setColour (accent.withAlpha (stateHasSample ? 0.14f : 0.05f));
+    g.fillRect (band);
 
-    g.setFont (ui::theme::sectionFont());
-    g.setColour (stateHasSample ? ui::theme::text : ui::theme::textDim);
-    g.drawText (roleText.isEmpty() ? juce::String ("SLOT " + juce::String (slotIndex_ + 1)) : roleText,
-                area.reduced (7, 0), juce::Justification::centredLeft, false);
+    // Rollenfarbe als schmale Kante links - der schnellste Weg, einen Part zu finden.
+    g.setColour (accent.withAlpha (stateHasSample ? 1.0f : 0.32f));
+    g.fillRect (band.withWidth (3.0f));
 
-    // Pegel-Strip rechts: VOL in dB auf -60..+10 abgebildet.
-    auto strip = area.reduced (6, 4).removeFromRight (46).toFloat();
+    // Beschriftung: Rollenname links, Seiten-Schalter rechts (Kind).
+    g.setFont (ui::theme::trackedFont (9.5f, 0.15f));
+    g.setColour (stateHasSample ? ui::theme::ink : ui::theme::inkFaint);
+    g.drawText (bandLabel(), area.withTrimmedLeft (9).withTrimmedRight (20),
+                juce::Justification::centredLeft, false);
 
-    g.setColour (ui::theme::panelDeep);
-    g.fillRect (strip);
-
-    const auto fraction = juce::jlimit (0.0f, 1.0f, (volumeDb + 60.0f) / 70.0f);
-
-    g.setColour (volumeDb > 0.5f ? ui::theme::warn : ui::theme::accent);
-    g.fillRect (strip.withWidth (strip.getWidth() * fraction));
-
-    // Dauer rechts neben dem Rollennamen.
-    g.setFont (ui::theme::smallFont());
-    g.setColour (ui::theme::textDim);
-    g.drawText (detailText, area.reduced (7, 0).withTrimmedRight (52),
-                juce::Justification::centredRight, false);
+    // Der Pegel steht als Zahl unter dem VOL-Regler; eine zweite Linie im Band
+    // waere doppelt und wirkt wie eine Unterstreichung.
 }
 
-void SlotCard::paintWaveform (juce::Graphics& g, juce::Rectangle<int> area) const
+void SlotCard::paintKnobs (juce::Graphics& g) const
 {
-    ui::theme::paintPanel (g, area.toFloat(), ui::theme::panelDeep, 5.0f);
-
-    const auto inner = area.reduced (3);
-
-    if (! stateHasSample || sampleLength <= 0.0)
-    {
-        g.setFont (ui::theme::smallFont());
-        g.setColour (ui::theme::textDim.withAlpha (0.7f));
-        g.drawText ("kein Sample", inner, juce::Justification::centred, false);
-        return;
-    }
-
-    const auto& envelope = proc.getSlotEnvelope (slotIndex_);
-
-    if (! envelope.valid)
-    {
-        g.setFont (ui::theme::smallFont());
-        g.setColour (ui::theme::textDim.withAlpha (0.7f));
-        g.drawText ("nicht geladen", inner, juce::Justification::centred, false);
-        return;
-    }
-
-    const auto toX = [&inner] (float percent)
-    {
-        return (float) inner.getX()
-               + juce::jlimit (0.0f, 1.0f, percent * 0.01f) * (float) inner.getWidth();
-    };
-
-    const auto midY  = (float) inner.getCentreY();
-    const auto halfH = (float) inner.getHeight() * 0.5f - 1.0f;
-    const auto peak  = juce::jmax (0.0001f, (float) envelope.peak);
-
-    const auto colour  = colourForRole (role);
-    const auto buckets = (int) KickAssembler::SampleEnvelope::kBuckets;
-    const auto barWidth = juce::jmax (1.0f, (float) inner.getWidth() / (float) buckets);
-
-    for (int b = 0; b < buckets; ++b)
-    {
-        const auto bucketMin = envelope.minimum[(size_t) b];
-        const auto bucketMax = envelope.maximum[(size_t) b];
-
-        const auto x = (float) inner.getX() + (float) b * barWidth;
-
-        const auto yTop = midY - juce::jlimit (-1.0f, 1.0f, bucketMax / peak) * halfH;
-        const auto yBot = midY - juce::jlimit (-1.0f, 1.0f, bucketMin / peak) * halfH;
-
-        g.setColour (colour.withAlpha (0.85f));
-        g.fillRect (juce::Rectangle<float> (x, juce::jmin (yTop, yBot), barWidth,
-                                            juce::jmax (1.0f, std::abs (yBot - yTop))));
-    }
-
-    // Trim-Fenster abdunkeln.
-    g.setColour (ui::theme::background.withAlpha (0.55f));
-    g.fillRect (juce::Rectangle<float> ((float) inner.getX(), (float) inner.getY(),
-                                        juce::jmax (0.0f, toX (trimStartPercent) - (float) inner.getX()),
-                                        (float) inner.getHeight()));
-    g.fillRect (juce::Rectangle<float> (toX (trimEndPercent), (float) inner.getY(),
-                                        juce::jmax (0.0f, (float) inner.getRight() - toX (trimEndPercent)),
-                                        (float) inner.getHeight()));
-
-    // Trim-Grenzen und Fade-Marken (Fades relativ zum getrimmten Fenster).
-    const auto windowSize = juce::jmax (0.01f, trimEndPercent - trimStartPercent);
-
-    g.setColour (ui::theme::text.withAlpha (0.35f));
-    g.drawVerticalLine ((int) toX (trimStartPercent), (float) inner.getY(), (float) inner.getBottom());
-    g.drawVerticalLine ((int) toX (trimEndPercent), (float) inner.getY(), (float) inner.getBottom());
-
-    g.setColour (ui::theme::ok.withAlpha (0.7f));
-
-    if (fadeInPercent > 0.01f)
-        g.drawVerticalLine ((int) toX (trimStartPercent + windowSize * fadeInPercent * 0.01f),
-                            (float) inner.getY(), (float) inner.getBottom());
-
-    if (fadeOutPercent > 0.01f)
-        g.drawVerticalLine ((int) toX (trimEndPercent - windowSize * fadeOutPercent * 0.01f),
-                            (float) inner.getY(), (float) inner.getBottom());
-}
-
-void SlotCard::paintKnobCaptions (juce::Graphics& g) const
-{
-    g.setFont (ui::theme::smallFont());
-    g.setColour (ui::theme::textDim);
-
     for (const auto& knob : knobs)
     {
-        if (knob.desc == nullptr || knob.area.isEmpty())
+        if (knob.desc == nullptr || knob.area.isEmpty() || knob.slider == nullptr)
             continue;
 
-        g.drawText (knob.desc->displayName.toUpperCase(), knob.area.withHeight (kCaptionHeight),
+        if (! knob.slider->isVisible())
+            continue;
+
+        auto cell = knob.area;
+
+        // Beschriftung oben
+        g.setFont (ui::theme::trackedFont (7.8f, 0.14f));
+        g.setColour (ui::theme::inkFaint);
+        g.drawText (knob.desc->displayName.toUpperCase(), cell.removeFromTop (11),
                     juce::Justification::centred, false);
+
+        // Wert unten - im Display-Schnitt, damit die Zahl zuerst ins Auge faellt.
+        auto valueRow = cell.removeFromBottom (14);
+        const auto valueText = knob.desc->format ((float) knob.slider->getValue());
+        const auto touched = knob.slider->isMouseButtonDown();
+
+        g.setFont (ui::theme::numberFont (12.0f));
+        g.setColour (touched ? ui::theme::accentText : ui::theme::ink);
+        g.drawText (valueText, valueRow, juce::Justification::centred, false);
     }
+}
+
+juce::String SlotCard::bandLabel() const
+{
+    if (role != Role::none)
+        return ui::paint::roleName (role);
+
+    return "SLOT " + juce::String (slotIndex_ + 1);
 }
 
 void SlotCard::paint (juce::Graphics& g)
 {
-    ui::theme::paintPanel (g, getLocalBounds().toFloat(), ui::theme::panel, 8.0f);
+    const auto bounds = getLocalBounds().toFloat();
+    const auto accent = ui::paint::roleColour (role);
+
+    // --- Karte ------------------------------------------------------------
+    ui::theme::paintRaised (g, bounds, ui::theme::surface);
+
+    // Oberkante in der Rollenfarbe: verbindet Karte und Visualiser.
+    g.setColour (accent.withAlpha (stateHasSample ? 0.55f : 0.18f));
+    g.fillRect (juce::Rectangle<float> (bounds.getX() + 1.0f, bounds.getY(),
+                                        bounds.getWidth() - 2.0f, 1.5f));
 
     paintBand (g, bandArea);
-    paintWaveform (g, waveArea);
-    paintKnobCaptions (g);
 
-    // Sample-Name links in der Namenszeile (LOAD/X sitzen rechts).
-    g.setFont (ui::theme::bodyFont());
-    g.setColour (stateHasSample ? ui::theme::text : ui::theme::textDim);
-    g.drawFittedText (stateHasSample ? sampleName : juce::String ("leer - LOAD druecken"),
-                      nameArea, juce::Justification::centredLeft, 1);
+    // --- Namenszeile: Sample-Name links, Dauer rechts ----------------------
+    auto nameRowLocal = nameArea;
+
+    g.setFont (ui::theme::microFont());
+    g.setColour (ui::theme::inkFaint);
+    g.drawText (detailText, nameRowLocal.removeFromRight (36),
+                juce::Justification::centredRight, false);
+
+    nameRowLocal.removeFromRight (4);
+
+    g.setFont (ui::fonts::body (10.5f));
+
+    if (stateHasSample)
+    {
+        g.setColour (ui::theme::inkDim);
+        g.drawFittedText (sampleName, nameRowLocal, juce::Justification::centredLeft, 1);
+    }
+    else
+    {
+        g.setColour (ui::theme::inkFaint);
+        g.drawText ("Sample laden", nameRowLocal, juce::Justification::centredLeft, false);
+    }
+
+    paintKnobs (g);
+
+    // --- Fahnenzeile: dezente Trennlinie ---------------------------------
+    ui::theme::drawRuleH (g, (float) flagsArea.getX(), (float) flagsArea.getRight(),
+                          (float) flagsArea.getY() - 1.0f,
+                          ui::theme::hairline.withAlpha (0.7f));
+
+    // --- Leer-Zustand -----------------------------------------------------
+    if (! stateHasSample)
+    {
+        // Dezenter Rahmen, damit ein freier Slot nicht wie ein Fehler wirkt.
+        g.setColour (ui::theme::hairline.withAlpha (0.6f));
+        g.drawRoundedRectangle (bounds.reduced (0.5f), ui::theme::radius, 1.0f);
+    }
 }
 
 void SlotCard::resized()
 {
-    auto area = getLocalBounds().reduced (8);
+    auto area = getLocalBounds().reduced (kPad, 6);
 
     bandArea = area.removeFromTop (kBandHeight);
-    area.removeFromTop (kRowGap - 1);
+    area.removeFromTop (kGap);
 
-    // Namenszeile: LOAD/X rechts, Name links (gemalt).
+    // Rollenband: rechts der Seiten-Schalter.
+    auto bandRow = bandArea;
+    pageButton.setBounds (bandRow.removeFromRight (20).withSizeKeepingCentre (16, 16));
+
+    // Namenszeile: rechts LOAD und Loeschen.
     auto nameRow = area.removeFromTop (kNameHeight);
 
-    clearButton.setBounds (nameRow.removeFromRight (24).reduced (0, 1));
-    nameRow.removeFromRight (3);
-    loadButton.setBounds (nameRow.removeFromRight (52).reduced (0, 1));
+    clearButton.setBounds (nameRow.removeFromRight (18));
+    nameRow.removeFromRight (2);
+    loadButton.setBounds (nameRow.removeFromRight (18));
     nameRow.removeFromRight (4);
     nameArea = nameRow;
 
-    area.removeFromTop (3);
+    area.removeFromTop (kGap);
 
-    // Flags-Zeile.
-    flagsArea = area.removeFromTop (kFlagsHeight);
+    flagsArea = area.removeFromBottom (kFlagsHeight);
+    area.removeFromBottom (kGap);
 
+    knobArea = area;
+
+    // Fahnen gleichmaessig verteilen.
     auto flagRow = flagsArea;
+    const auto flagCount = 4;
+    const auto flagWidth = juce::jmin (30, juce::jmax (20, flagRow.getWidth() / flagCount - 2));
 
-    const auto placeFlag = [] (juce::Rectangle<int>& row, juce::TextButton& button, int width)
+    const auto place = [&flagRow, flagWidth] (ui::IconButton& button)
     {
-        button.setBounds (row.removeFromLeft (width));
-        row.removeFromLeft (4);
+        button.setBounds (flagRow.removeFromLeft (flagWidth)
+                              .withSizeKeepingCentre (flagWidth, flagWidth));
+        flagRow.removeFromLeft (3);
     };
 
-    placeFlag (flagRow, muteButton, 50);
-    placeFlag (flagRow, soloButton, 46);
-    placeFlag (flagRow, lockButton, 50);
-    placeFlag (flagRow, keyButton, 28);
+    place (lockFlag);
+    place (muteFlag);
+    place (soloFlag);
+    place (keyFlag);
 
-    area.removeFromTop (kRowGap);
+    // Regler: die sichtbare Seite bekommt die ganze Flaeche.
+    std::vector<Knob*> visibleKnobs;
 
-    waveArea = area.removeFromTop (kWaveHeight);
-    area.removeFromTop (kRowGap);
+    for (auto& knob : knobs)
+        if (knob.slider != nullptr && knob.slider->isVisible())
+            visibleKnobs.push_back (&knob);
 
-    auto bigRow   = area.removeFromTop (kBigKnobRow);
-    area.removeFromTop (kRowGap);
+    if (visibleKnobs.empty() || knobArea.getWidth() <= 0)
+        return;
 
-    auto smallRow = area.removeFromTop (kSmallKnobRow);
+    const auto count     = (int) visibleKnobs.size();
+    const auto cellWidth = knobArea.getWidth() / juce::jmax (1, count);
 
-    const auto layoutRow = [] (juce::Rectangle<int> row, std::vector<Knob>& all,
-                               size_t firstIndex, size_t count)
+    // Reglergroesse: bei drei Reglern groesser als bei vier.
+    const auto maxKnob = count <= 3 ? 46 : 36;
+    const auto diameter = juce::jmin (maxKnob, juce::jmax (24, knobArea.getHeight() - 26));
+
+    for (int i = 0; i < count; ++i)
     {
-        if (count == 0 || row.getWidth() <= 0)
-            return;
+        auto& knob = *visibleKnobs[(size_t) i];
 
-        const auto cellWidth = juce::jmax (1, row.getWidth() / (int) count);
+        knob.area = juce::Rectangle<int> (knobArea.getX() + i * cellWidth, knobArea.getY(),
+                                          cellWidth, knobArea.getHeight());
 
-        for (size_t i = 0; i < count; ++i)
-        {
-            auto& knob = all[firstIndex + i];
-            knob.area = juce::Rectangle<int> (row.getX() + (int) i * cellWidth, row.getY(),
-                                              cellWidth, row.getHeight());
+        auto sliderArea = knob.area;
+        sliderArea.removeFromTop (11);      // Beschriftung
+        sliderArea.removeFromBottom (14);   // Wert
 
-            if (knob.slider != nullptr)
-                knob.slider->setBounds (knob.area.withTrimmedTop (kCaptionHeight).reduced (1, 0));
-        }
-    };
+        const auto size = juce::jmin (diameter, juce::jmin (sliderArea.getWidth(), sliderArea.getHeight()));
 
-    const auto bigCount = juce::jmin (kBigKnobCount, knobs.size());
-    layoutRow (bigRow, knobs, 0, bigCount);
-
-    if (knobs.size() > bigCount)
-        layoutRow (smallRow, knobs, bigCount, knobs.size() - bigCount);
+        knob.slider->setBounds (juce::Rectangle<int> (size, size)
+                                    .withCentre (sliderArea.getCentre()));
+    }
 }
 
 } // namespace bfka

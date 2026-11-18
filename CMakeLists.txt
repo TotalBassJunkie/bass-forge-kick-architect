@@ -108,6 +108,11 @@ set(BFKA_LIBRARY_SOURCES
     )
 
 set(BFKA_UI_SOURCES
+    src/ui/BrandFonts.cpp
+    src/ui/BrandLookAndFeel.cpp
+    src/ui/UiPainting.cpp
+    src/ui/Icons.cpp
+    src/ui/IconButton.cpp
     src/ui/FxChainModel.cpp
     src/ui/ModuleStructureView.cpp
     src/ui/ModuleCard.cpp
@@ -176,6 +181,11 @@ set(BFKA_HEADERS
     src/plugin/PluginProcessor.h
     src/plugin/PluginEditor.h
     src/ui/UiTheme.h
+    src/ui/BrandFonts.h
+    src/ui/BrandLookAndFeel.h
+    src/ui/UiPainting.h
+    src/ui/Icons.h
+    src/ui/IconButton.h
     src/ui/FxChainModel.h
     src/ui/ModuleStructureView.h
     src/ui/ModuleCard.h
@@ -212,6 +222,30 @@ set(BFKA_HEADERS
     src/engine/MidiModes.h
     src/engine/ParityHarness.h
     src/ui/UiScaler.h
+    )
+
+# ---------------------------------------------------------------------------
+# Brand-Ressourcen (Logo + Schriften) als BinaryData
+#
+# Warum eingebettet: ein VST3 liegt als Ordner an beliebiger Stelle, ein
+# mitgeliefertes `resources/`-Verzeichnis waere dort nicht auffindbar. Logo und
+# Schriften reisen deshalb im Binaerartefakt mit. Quellen und Herkunft stehen in
+# `resources/brand/README.md`; beide Schriften sind OFL, die Lizenztexte liegen
+# daneben und werden ebenfalls eingebettet.
+# ---------------------------------------------------------------------------
+juce_add_binary_data(BFKA_Assets
+    SOURCES
+        resources/brand/logo_ink.png
+        resources/brand/logo_accent.png
+        resources/brand/logo_natural.png
+        resources/fonts/archivo_regular.ttf
+        resources/fonts/archivo_medium.ttf
+        resources/fonts/archivo_semibold.ttf
+        resources/fonts/archivo_bold.ttf
+        resources/fonts/bebas_regular.ttf
+        resources/fonts/ofl_archivo.txt
+        resources/fonts/ofl_bebas.txt
+    NAMESPACE BFKA_Assets
     )
 
 # ---------------------------------------------------------------------------
@@ -264,6 +298,7 @@ target_link_libraries(BassForgeKickArchitect
     PRIVATE
         juce::juce_audio_utils
         juce::juce_dsp
+        BFKA_Assets
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags

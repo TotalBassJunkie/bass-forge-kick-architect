@@ -8,6 +8,7 @@
 
 #include "core/KickState.h"
 #include "engine/KeyState.h"
+#include "ui/IconButton.h"
 #include "ui/KeyChip.h"
 #include "ui/SlotCard.h"
 #include "ui/StyleSidebar.h"
@@ -18,29 +19,36 @@ namespace bfka
 class PluginProcessor;
 
 /**
- * Schlanker Wertebalken (LinearBar) fuer den Transport.
+ * Draggable Wertanzeige (BPM, MASTER) fuer die Transportzeile.
  *
- * `juce::Slider::LinearBar` zeichnet nur den Balken; den Wert schreibt sonst
- * eine Textbox. Diese Variante schreibt ihn direkt in den Balken, damit BPM und
- * MASTER in einer 30 px hohen Leiste Platz haben.
+ * Zeichnet Beschriftung, Wert und einen duennen Fortschrittsbalken selbst -
+ * kein JUCE-Textfeld, keine gerundeten Standardregler. Ziehen aendert den Wert
+ * (juce::Slider mit LinearBar-Semantik), Doppelklick setzt ihn zurueck.
  */
 class ValueBar final : public juce::Slider
 {
 public:
-    ValueBar() = default;
+    ValueBar();
+
+    /** Kleine Beschriftung ueber dem Wert ("BPM", "MASTER"). */
+    void setCaption (const juce::String& captionText);
+    juce::String caption() const { return captionText; }
 
     void paint (juce::Graphics& g) override;
+
+private:
+    juce::String captionText;
 };
 
 /**
- * Wellenform-Anzeige der KICK-Seite (Ticket B-84, Runde P8).
+ * Wellenform-Anzeige der KICK-Seite (Ticket B-84, neu gestaltet in B-160).
  *
  * Zwei Sichten wie im Referenzprodukt:
  *  - **PARTS**: eine Zeile je belegtem Slot, Farbe nach Rolle.
- *  - **SUM**: Summe der Slots mit Lautstaerke, Position, Trims und Fades —
- *    eine Naeherung aus den Anzeige-Huellen, kein gerenderter Kick.
+ *  - **SUM**: Summe der Slots mit Lautstaerke, Position und Trims.
  *
- * Dazu ein Zeitraster mit Beat-Unterteilung. Die Huellen kommen aus
+ * Der Visualiser ist das Zentrum der Seite: er bekommt die groesste Flaeche und
+ * zeigt Kick-Laenge, Beat-Raster und Pegel gleichzeitig. Die Huellen kommen aus
  * `KickAssembler`; hier wird nur gezeichnet, nie gerechnet oder geladen.
  */
 class KickVisualizer final : public juce::Component
@@ -65,10 +73,32 @@ public:
     /** Laenge des dargestellten Fensters in Sekunden (Kick-Laenge). */
     double windowSeconds() const noexcept { return kickLength; }
 
+    /**
+     * Startet die Ablaufanzeige: die Nadel wandert einmal ueber die Kick-Laenge.
+     * Wird vom Transport (PLAY, LOOP, Trigger) aufgerufen.
+     */
+    void flashFromNow();
+
+    /** true, solange die Ablaufanzeige laeuft (Timer darf neu zeichnen). */
+    bool isAnimating() const;
+
+    /** Position der Ablaufanzeige 0..1, oder < 0 wenn sie ruht. */
+    float playheadPosition() const;
+
 private:
-    void paintParts (juce::Graphics& g, juce::Rectangle<int> area) const;
+    void paintHeader (juce::Graphics& g, juce::Rectangle<int> area) const;
+    void paintParts (juce::Graphics& g, juce::Rectangle<int> area,
+                     juce::Rectangle<int> gutter) const;
     void paintSum (juce::Graphics& g, juce::Rectangle<int> area);
+    /** Summenstreifen ueber den Parts-Lanes: die Gesamtform in einer Zeile. */
+    void paintSumBand (juce::Graphics& g, juce::Rectangle<int> area,
+                       juce::Rectangle<int> gutter);
+    void paintSumLine (juce::Graphics& g, juce::Rectangle<int> area, float alpha,
+                       float thickness);
     void paintGrid (juce::Graphics& g, juce::Rectangle<int> area) const;
+    void paintEmpty (juce::Graphics& g, juce::Rectangle<int> area) const;
+    void paintPlayhead (juce::Graphics& g, juce::Rectangle<int> area) const;
+    void paintScale (juce::Graphics& g, juce::Rectangle<int> area) const;
 
     /** Summenhuelle ueber das Fenster [0, kickLength] in `sumCurve`. */
     void buildSumCurve();
@@ -84,16 +114,21 @@ private:
     /** Arbeitspuffer der Summen-Kurve. */
     std::array<float, (size_t) kSumBuckets> sumCurve {};
 
+    /** Startzeit der Ablaufanzeige (0 = ruht). */
+    double flashStartMs = 0.0;
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (KickVisualizer)
 };
 
 /**
- * Die KICK-Seite (Tickets B-83/B-84/B-86, Runde P8).
+ * Die KICK-Seite (Tickets B-83/B-84/B-86, Runde P8, neu gestaltet in B-160).
  *
- * Aufbau von oben nach unten: Transportzeile (PLAY, LOOP, BPM, MASTER,
- * DEMO-KICK), Visualiser, Raster mit zwoelf Slot-Karten (scrollbar) und eine
- * Statuszeile. Die Seite liest den Zustand beim Anzeigen und im Timer; sie ist
- * keine zweite Wahrheit fuer Slots, Parameter oder BPM.
+ * Aufbau von oben nach unten: Transportzeile (PLAY, LOOP, DEMO, BPM, MASTER,
+ * KEY, Sicht, EXPORT), darunter links die Style-Leiste und rechts der grosse
+ * Visualiser mit dem Raster aus zwoelf Slot-Karten und einer Statuszeile.
+ *
+ * Die Seite liest den Zustand beim Anzeigen und im Timer; sie ist keine zweite
+ * Wahrheit fuer Slots, Parameter oder BPM.
  */
 class KickPage final : public juce::Component,
                        private juce::Timer,
@@ -150,13 +185,20 @@ private:
 
     void buildCards();
     void layoutCards();
+    void layoutTransport();
     void chooseSampleForSlot (int slot);
     void toggleLoop();
     void updateToolbarLook();
+    void triggerKick();
+
+    /** Startet die Ablaufanzeige im Visualiser (bei Trigger/Play). */
+    void pulseVisualizer();
 
     juce::Rectangle<int> transportArea;
     juce::Rectangle<int> visualizerArea;
     juce::Rectangle<int> statusArea;
+    juce::Rectangle<int> sidebarArea;
+    juce::Rectangle<int> gridArea;
 
     PluginProcessor& proc;
 
@@ -166,11 +208,11 @@ private:
     juce::Component cardHolder;
     std::vector<std::unique_ptr<SlotCard>> cards;
 
-    juce::TextButton playButton { "PLAY" };
-    juce::TextButton loopButton { "LOOP" };
-    juce::TextButton demoButton { "DEMO-KICK" };
-    juce::TextButton dragButton { "DRAG" };
-    juce::TextButton viewButton { "VIEW: PARTS" };
+    ui::IconButton playButton  { ui::icons::Glyph::play, "PLAY", ui::IconButton::Style::filled };
+    ui::IconButton loopButton  { ui::icons::Glyph::loop, "LOOP", ui::IconButton::Style::outline };
+    ui::IconButton demoButton  { ui::icons::Glyph::dice, "DEMO KICK", ui::IconButton::Style::outline };
+    ui::IconButton dragButton  { ui::icons::Glyph::download, "EXPORT", ui::IconButton::Style::outline };
+    ui::IconButton viewButton  { ui::icons::Glyph::waveform, "PARTS", ui::IconButton::Style::outline };
 
     /** Linke Style-Sidebar (B-82) und KEY-Chip im Transport (B-122). */
     std::unique_ptr<StyleSidebar>   sidebar;
@@ -180,11 +222,8 @@ private:
     /** Zaehler der ROLL-Aufrufe (Anzeige in der Sidebar). */
     int rollCounter = 0;
 
-    juce::Rectangle<int> sidebarArea;
-
-    ValueBar bpmSlider;
-    ValueBar masterSlider;    juce::Label  bpmLabel;
-    juce::Label  masterLabel;
+    ValueBar bpmBar;
+    ValueBar masterBar;
 
     juce::String statusText;
     bool         statusIsError = false;
@@ -199,6 +238,9 @@ private:
     /** Datei-Dialog (nur einer gleichzeitig; JUCE-Vertrag). */
     std::unique_ptr<juce::FileChooser> chooser;
     int                                pendingLoadSlot = -1;
+
+    /** Feiner Timer nur fuer die Ablaufanzeige des Visualisers. */
+    std::unique_ptr<juce::Timer> playheadTimer;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (KickPage)
 };

@@ -7,6 +7,7 @@
 
 #include "core/KickState.h"
 #include "core/ParameterRegistry.h"
+#include "ui/IconButton.h"
 
 namespace bfka
 {
@@ -14,17 +15,25 @@ namespace bfka
 class PluginProcessor;
 
 /**
- * Karte eines Kick-Slots (Ticket B-86, Runde P8).
+ * Karte eines Kick-Slots (Ticket B-86, neu gestaltet in B-160).
  *
- * Zeigt und bedient alles, was zu einem der zwoelf Slots gehoert:
- * Rollenband mit Pegel-Strip, Sample-Name, LOAD/X, MUTE/SOLO/LOCK/P und die
- * Slot-Parameter aus `ParameterRegistry` (VOL, PITCH, STRETCH, TRIM, FADES).
- * Dazu eine kleine Wellenform mit Trim-Fenster und Fade-Marken.
+ * Aufbau von oben nach unten:
+ *  - **Rollenband**: Rollenname, Pegel in dB, dezente Huellkurve im Hintergrund
+ *    und ein Schalter fuer die zweite Seite.
+ *  - **Namenszeile**: Sample-Name, LOAD- und Loeschen-Knopf.
+ *  - **Reglerflaeche**: Seite 1 zeigt VOL / PITCH / STRETCH, Seite 2 zeigt
+ *    TRIM START / TRIM END / FADE IN / FADE OUT.
+ *  - **Fahnenzeile**: LOCK, MUTE, SOLO, KEY-TRACK, LOESCHEN als Icon-Knoepfe.
+ *
+ * Warum zwei Seiten: sieben gleich gewichtete Regler auf einer 165 px breiten
+ * Karte waren der Hauptgrund fuer die Unuebersichtlichkeit. Die drei Regler,
+ * die man beim Bauen staendig anfasst, stehen jetzt allein; die Feinarbeit
+ * (Trims, Fades) liegt eine Ebene tiefer und ist ueber den Schalter im
+ * Rollenband erreichbar.
  *
  * Die Karte ist keine zweite Wahrheit: Parameter liegen im APVTS, Rolle/Sperre/
  * KEY-TRACK und der Sample-Verweis im `extraState` des Prozessors. `refresh()`
- * liest beides; jede Aenderung geht sofort an den Prozessor (und damit an den
- * Renderer), ohne die Kette neu zu bauen.
+ * liest beides; jede Aenderung geht sofort an den Prozessor.
  *
  * Threading: nur Message-Thread.
  */
@@ -51,7 +60,7 @@ public:
     ~SlotCard() override;
 
     /** Hoehe, die `resized()` erwartet. */
-    static constexpr int kPreferredHeight = 262;
+    static constexpr int kPreferredHeight = 174;
 
     void paint (juce::Graphics& g) override;
     void resized() override;
@@ -62,21 +71,30 @@ public:
     int  slotIndex() const noexcept { return slotIndex_; }
     bool hasSample() const noexcept { return stateHasSample; }
 
+    // --- Seiten (Reglerflaeche) -------------------------------------------
+    int  pageCount() const noexcept { return 2; }
+    int  currentPage() const noexcept { return page; }
+    void setPage (int newPage);
+
 private:
     void buildControls();
     void refreshFlags (const KickState& state);
     void refreshKnobs();
     void writeParam (const ParamDesc& desc, double normalised);
-    void paintBand (juce::Graphics& g, juce::Rectangle<int> area) const;
-    void paintWaveform (juce::Graphics& g, juce::Rectangle<int> area) const;
-    void paintKnobCaptions (juce::Graphics& g) const;
 
-    /** Eine Regler-Zeile mit Beschriftung, Position merkt sich die Karte. */
+    void paintBand (juce::Graphics& g, juce::Rectangle<int> area) const;
+    void paintKnobs (juce::Graphics& g) const;
+
+    /** "PUNCH", "RUMBLE", ... oder "SLOT 3" fuer einen leeren Slot. */
+    juce::String bandLabel() const;
+
+    /** Eine Regler-Zelle: Slider, Beschreibung und die zuletzt gemalte Flaeche. */
     struct Knob
     {
         std::unique_ptr<juce::Slider> slider;
         const ParamDesc* desc = nullptr;
         juce::Rectangle<int> area;
+        bool primary = true;      ///< grosse Reihe (Seite 1) oder Detailreihe
     };
 
     PluginProcessor& proc;
@@ -84,35 +102,37 @@ private:
     int              slotIndex_ = 0;
 
     // --- Anzeige-Zustand (aus refresh()) ----------------------------------
-    bool        stateHasSample = false;
+    bool         stateHasSample = false;
     juce::String sampleName;
-    juce::String roleText;
-    juce::String detailText;      ///< z. B. "420 ms" oder "leer"
     Role         role = Role::none;
     bool         locked = false;
     bool         keyTracked = false;
+    bool         muted = false;
+    bool         soloed = false;
     double       sampleLength = 0.0;
+    juce::String detailText;
 
-    /** Anzeige-Werte der Wellenform (Prozent bzw. dB), in refresh() gelesen. */
-    float trimStartPercent = 0.0f;
-    float trimEndPercent   = 100.0f;
-    float fadeInPercent    = 0.0f;
-    float fadeOutPercent   = 0.0f;
-    float volumeDb         = 0.0f;
+    /** Anzeige-Wert des Pegels (dB) und normiert fuer die Huellkurve. */
+    float volumeDb = 0.0f;
 
     juce::Rectangle<int> bandArea;
     juce::Rectangle<int> nameArea;
-    juce::Rectangle<int> waveArea;
+    juce::Rectangle<int> knobArea;
     juce::Rectangle<int> flagsArea;
 
-    juce::TextButton loadButton { "LOAD" };
-    juce::TextButton clearButton { "X" };
-    juce::TextButton muteButton { "MUTE" };
-    juce::TextButton soloButton { "SOLO" };
-    juce::TextButton lockButton { "LOCK" };
-    juce::TextButton keyButton  { "P" };
+    ui::IconButton pageButton { ui::icons::Glyph::chevronDown };
+    ui::IconButton loadButton { ui::icons::Glyph::folder };
+    ui::IconButton clearButton { ui::icons::Glyph::trash };
+
+    ui::IconButton lockFlag  { ui::icons::Glyph::lock, {}, ui::IconButton::Style::bare };
+    ui::IconButton muteFlag  { ui::icons::Glyph::power, {}, ui::IconButton::Style::bare };
+    ui::IconButton soloFlag  { ui::icons::Glyph::headphones, {}, ui::IconButton::Style::bare };
+    ui::IconButton keyFlag   { ui::icons::Glyph::keyboard, {}, ui::IconButton::Style::bare };
 
     std::vector<Knob> knobs;
+
+    /** 0 = VOL/PITCH/STRETCH, 1 = TRIM/FADE. */
+    int page = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SlotCard)
 };
