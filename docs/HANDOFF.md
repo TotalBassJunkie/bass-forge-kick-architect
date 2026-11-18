@@ -28,6 +28,8 @@ Schriften, Logo, Layout, LookAndFeel). Kurzfassung:
 * **Fenster**: frei skalierbar, Standard 1.280x840, Grenzen 1.100x700 bis
   2.400x1.600. `UiScaler` bleibt ungenutzt im Baum (seine Tests laufen weiter).
 * **Gates**: Debug und Release gruen, 533 Testfaelle / 540.929 Assertions.
+* **Installiert**: `C:\Program Files\Common Files\VST3\Bass Forge Kick Architect.vst3`
+  (Release-Build vom 18.11., 12:24). Bilder in `docs/ui-preview/`.
 
 **Was an der Oberflaeche noch offen ist** (bewusst, nicht vergessen):
 

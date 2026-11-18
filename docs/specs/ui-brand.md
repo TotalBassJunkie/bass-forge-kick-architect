@@ -131,7 +131,16 @@ gestapelter Einzelknoepfe), rechts die Modulkarten.
 
 ---
 
-## 6 · Was noch nicht auf diesem Stand ist
+## 6 · Bilder
+
+`docs/ui-preview/` enthaelt Aufnahmen der gebauten Oberflaeche (Release-Build,
+1280x840): `kick-seite.png`, `slot-detailseite.png`, `fx-seite.png`,
+`library-overlay.png`. Sie sind aus dem Standalone mit geladenem DEMO-KICK
+aufgenommen.
+
+---
+
+## 7 · Was noch nicht auf diesem Stand ist
 
 Ehrlich benannt, damit es nicht als „fertig" gilt:
 
