@@ -1,6 +1,7 @@
 // B-100 - Library-Overlay: vier Tabs, Suche, Vorschau, Favoriten.
 #include "ui/overlays/LibraryOverlay.h"
 
+#include "ui/Icons.h"
 #include "ui/UiTheme.h"
 
 #include <cmath>
@@ -11,10 +12,10 @@ namespace bfka
 
 namespace
 {
-    constexpr int kTabBarHeight    = 26;
-    constexpr int kSearchHeight    = 24;
+    constexpr int kTabBarHeight    = 38;
+    constexpr int kSearchHeight    = 26;
     constexpr int kOuterInset      = 14;
-    constexpr int kTitleReserve    = 120;
+    constexpr int kTitleReserve    = 150;
     constexpr int kTabGap          = 6;
     constexpr int kRowHeight       = 34;
 
@@ -105,7 +106,17 @@ LibraryOverlay::LibraryOverlay()
         b.setColour (juce::TextButton::buttonColourId, ui::theme::panelAlt);
         b.setColour (juce::TextButton::buttonOnColourId, ui::theme::accent);
         b.setColour (juce::TextButton::textColourOffId, ui::theme::textDim);
-        b.setColour (juce::TextButton::textColourOnId, ui::theme::background);
+        b.setColour (juce::TextButton::textColourOnId, ui::theme::onAccent);
+        b.setClickingTogglesState (true);
+        b.setRadioGroupId (0x4c494252);   // "LIBR"
+
+        if (i == 0)
+            b.setConnectedEdges (juce::Button::ConnectedOnRight);
+        else if (i == 3)
+            b.setConnectedEdges (juce::Button::ConnectedOnLeft);
+        else
+            b.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
+
         b.onClick = [this, i] { setTab ((Tab) i); };
         addAndMakeVisible (b);
     }
@@ -298,8 +309,10 @@ void LibraryOverlay::resized()
     area.removeFromTop (8);
 
     searchArea = area.removeFromTop (kSearchHeight)
-                     .withWidth (juce::jmin (360, area.getWidth()));
-    searchBox.setBounds (searchArea);
+                     .withWidth (juce::jmin (380, area.getWidth()));
+
+    // Links im Feld bleibt Platz fuer die Lupe; das Textfeld beginnt danach.
+    searchBox.setBounds (searchArea.withTrimmedLeft (28).reduced (0, 1));
 
     separatorY = searchArea.getBottom() + 9;
     area.removeFromTop (18);
@@ -312,46 +325,103 @@ void LibraryOverlay::resized()
     previewArea = content;
 
     list.setBounds (listArea);
+    list.setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
+    list.setColour (juce::ListBox::outlineColourId, juce::Colours::transparentBlack);
+    list.setOutlineThickness (0);
 }
 
 void LibraryOverlay::paint (juce::Graphics& g)
 {
-    auto bounds = getLocalBounds().toFloat().reduced (0.5f);
+    const auto bounds = getLocalBounds().toFloat();
 
-    g.setColour (ui::theme::panel);
+    // Flaechen: Grund, Kopftrenner, Liste, Vorschau. Dieselbe Sprache wie die
+    // Seiten darunter - warmes Schwarz, Haarlinien, keine Schatten.
+    g.setColour (ui::theme::surface);
     g.fillRect (bounds);
 
-    g.setColour (ui::theme::grid);
+    g.setColour (ui::theme::hairline);
     g.drawRect (bounds, 1.0f);
 
-    // Titel
-    g.setColour (ui::theme::text);
+    // --- Kopfzeile --------------------------------------------------------
+    auto header = headerArea;
+
     g.setFont (ui::theme::titleFont());
-    g.drawText ("LIBRARY", headerArea.withWidth (kTitleReserve).withHeight (kTabBarHeight),
+    g.setColour (ui::theme::ink);
+    g.drawText ("LIBRARY", header.withWidth (kTitleReserve).reduced (0, 2),
                 juce::Justification::centredLeft, false);
 
-    // Trennlinie unter dem Suchfeld
-    g.setColour (ui::theme::grid);
-    g.drawHorizontalLine (separatorY, (float) kOuterInset,
-                          (float) (getWidth() - kOuterInset));
+    g.setColour (ui::theme::hairline);
+    g.fillRect (juce::Rectangle<float> ((float) kOuterInset, (float) header.getBottom(),
+                                        (float) (getWidth() - 2 * kOuterInset), 1.0f));
 
-    // Vorschauflaeche
-    ui::theme::paintPanel (g, previewArea.toFloat(), ui::theme::panelAlt, 6.0f);
+    // --- Suchfeld mit Lupe -------------------------------------------------
+    {
+        const auto field = searchArea.toFloat().reduced (0.5f);
 
-    g.setColour (ui::theme::textDim);
-    auto preview = previewArea.reduced (12, 10);
+        ui::theme::paintSurface (g, field, ui::theme::surfaceDeep, ui::theme::radius);
+
+        g.setColour (ui::theme::hairline);
+        g.drawRoundedRectangle (field, ui::theme::radius, 1.0f);
+
+        ui::icons::draw (g, ui::icons::Glyph::search,
+                         juce::Rectangle<float> (12.0f, 12.0f)
+                             .withCentre ({ (float) searchArea.getX() + 14.0f,
+                                            (float) searchArea.getCentreY() }),
+                         ui::theme::inkFaint, 1.3f);
+    }
+
+    // --- Listenrahmen ------------------------------------------------------
+    ui::theme::paintPanel (g, listArea.toFloat().expanded (6.0f, 6.0f),
+                           ui::theme::surfaceDeep, ui::theme::radius);
+
+    if (visible.empty())
+    {
+        auto empty = listArea.reduced (14, 16);
+
+        g.setFont (ui::theme::strongAt (12.0f));
+        g.setColour (ui::theme::inkDim);
+        g.drawText (search.isNotEmpty() ? "Kein Treffer" : "Noch keine Eintraege",
+                    empty.removeFromTop (18), juce::Justification::centredLeft, false);
+
+        g.setFont (ui::theme::bodyAt (10.5f));
+        g.setColour (ui::theme::inkFaint);
+        g.drawText (search.isNotEmpty() ? "Suchbegriff aendern."
+                                        : "Presets erscheinen hier, sobald welche gespeichert sind.",
+                    empty.removeFromTop (15), juce::Justification::centredLeft, false);
+    }
+
+    // --- Vorschau ----------------------------------------------------------
+    ui::theme::paintPanel (g, previewArea.toFloat(), ui::theme::surfaceAlt, ui::theme::radius);
+
+    auto preview = previewArea.reduced (14, 12);
+
+    g.setFont (ui::theme::sectionFont());
+    g.setColour (ui::theme::inkFaint);
+    g.drawText ("VORSCHAU", preview.removeFromTop (14),
+                juce::Justification::centredLeft, false);
+
+    preview.removeFromTop (6);
 
     const bool hasSelection = juce::isPositiveAndBelow (selected, (int) visible.size());
-    const juce::String header = hasSelection ? visible[(size_t) selected].name
-                                             : juce::String ("Keine Auswahl");
+    const juce::String heading = hasSelection ? visible[(size_t) selected].name
+                                              : juce::String ("Keine Auswahl");
 
-    g.setColour (hasSelection ? ui::theme::text : ui::theme::textDim);
-    g.setFont (ui::theme::cardTitleFont());
-    g.drawText (header, preview.removeFromTop (22), juce::Justification::centredLeft, true);
+    g.setFont (ui::theme::labelAt (15.0f));
+    g.setColour (hasSelection ? ui::theme::ink : ui::theme::inkDim);
+    g.drawText (heading, preview.removeFromTop (22), juce::Justification::centredLeft, true);
 
-    g.setColour (ui::theme::textDim);
-    g.setFont (ui::theme::bodyFont());
-    g.drawFittedText (previewText(), preview, juce::Justification::topLeft, 10);
+    g.setFont (ui::theme::bodyAt (11.5f));
+    g.setColour (ui::theme::inkDim);
+    g.drawFittedText (previewText(), preview, juce::Justification::topLeft, 8);
+
+    // Fusszeile der Vorschau: was ein Doppelklick tut.
+    if (hasSelection)
+    {
+        g.setFont (ui::theme::microFont());
+        g.setColour (ui::theme::accentText);
+        g.drawText ("DOPPELKLICK: LADEN", previewArea.reduced (14, 10),
+                    juce::Justification::centredRight, false);
+    }
 }
 
 void LibraryOverlay::paintRow (int rowNumber, juce::Graphics& g, int width, int height,
