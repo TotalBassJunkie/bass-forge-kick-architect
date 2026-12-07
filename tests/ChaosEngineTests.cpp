@@ -150,3 +150,23 @@ TEST_CASE ("CHAOS: Rueckgabewert zaehlt Aenderungen", "[library][chaos]")
     ChaosEngine c (engine, 99);
     REQUIRE (c.applyTo (a) > 0);
 }
+
+// M22: Golden-Werte. Das Mapping ist unser eigenes (53 Bit aus mt19937_64), nicht
+// std::uniform_*; die Werte duerfen sich auf keiner Standardbibliothek aendern.
+TEST_CASE ("CHAOS: Golden-Werte fuer Seed 12345 (M22)", "[library][chaos]")
+{
+    NullResolver resolver;
+    bfka::StyleModel model;
+    RandomizerEngine engine (model, resolver);
+
+    KickState a;
+    ChaosEngine c (engine, 12345);
+    c.applyTo (a);
+
+    REQUIRE_THAT (a.getParam (pitchId (0)),   WithinAbs (0.482203722, 1e-6));
+    REQUIRE_THAT (a.getParam (pitchId (1)),   WithinAbs (0.487555325, 1e-6));
+    REQUIRE_THAT (a.getParam (pitchId (2)),   WithinAbs (0.523672938, 1e-6));
+    REQUIRE_THAT (a.getParam (stretchId (0)), WithinAbs (0.367031664, 1e-6));
+    REQUIRE_THAT (a.getParam (stretchId (1)), WithinAbs (0.386608571, 1e-6));
+    REQUIRE_THAT (a.getParam (stretchId (2)), WithinAbs (0.414477795, 1e-6));
+}

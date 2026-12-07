@@ -43,13 +43,24 @@ void KeyChip::paint (juce::Graphics& g)
     g.drawText (state.chipText(), area, juce::Justification::centredRight, true);
 }
 
-void KeyChip::mouseDown (const juce::MouseEvent&)
+bool KeyChip::cycleMode()
 {
+    // M20: ein deaktivierter Chip darf keinen Modus mehr aendern.
+    if (! isEnabled())
+        return false;
+
     state.setMode ((KeyChipMode) (((int) state.mode() + 1) % 3));
     repaint();
 
     if (onChange)
         onChange();
+
+    return true;
+}
+
+void KeyChip::mouseDown (const juce::MouseEvent&)
+{
+    cycleMode();
 }
 
 int KeyChip::preferredWidth() const noexcept

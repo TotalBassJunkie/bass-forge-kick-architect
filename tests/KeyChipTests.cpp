@@ -109,3 +109,18 @@ TEST_CASE ("Key: Chip rendert und schaltet weiter", "[ui][key]")
     s.setMode ((KeyChipMode) -3);
     REQUIRE (s.mode() == KeyChipMode::autoDetect);
 }
+
+TEST_CASE ("Key: deaktivierter Chip aendert den Modus nicht (M20)", "[ui][key]")
+{
+    JuceGuiScope gui;
+
+    KeyStateHolder s;
+    KeyChip chip (s);
+
+    REQUIRE (chip.cycleMode());
+    REQUIRE (s.mode() == KeyChipMode::fixed);
+
+    chip.setEnabled (false);
+    REQUIRE_FALSE (chip.cycleMode());
+    REQUIRE (s.mode() == KeyChipMode::fixed);
+}

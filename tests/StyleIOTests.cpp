@@ -180,3 +180,40 @@ TEST_CASE ("Styles: remove ohne Eintrag meldet Fehler", "[core][style]")
     REQUIRE_FALSE (us.remove ("gibtsnicht", error));
     CHECK (error.isNotEmpty());
 }
+
+TEST_CASE ("Styles: unsichere id wird abgelehnt, keine Datei ausserhalb (M23)", "[core][style]")
+{
+    TempDirectory temp;
+    const auto sub = temp.directory.getChildFile ("styles");
+    sub.createDirectory();
+
+    juce::String error;
+    UserStyles us (sub);
+
+    REQUIRE (us.scan() == 0);
+
+    for (const auto* bad : { "../evil", "..", "a/b", "a\b", "", "ev.il", "x y" })
+    {
+        INFO ("id=" << bad);
+        REQUIRE_FALSE (us.addOrReplace (makeStyle (bad, "Boese"), error));
+    }
+
+    CHECK (us.size() == 0);
+    CHECK_FALSE (temp.directory.getChildFile ("evil.bfkastyle").existsAsFile());
+    CHECK (sub.getNumberOfChildFiles (juce::File::findFiles) == 0);
+
+    // Gueltige ids (auch Grossbuchstaben, _ und -) gehen weiterhin.
+    REQUIRE (us.addOrReplace (makeStyle ("User_Style-1", "Ok"), error));
+    CHECK (sub.getChildFile ("User_Style-1.bfkastyle").existsAsFile());
+
+    // Eine Datei ausserhalb darf remove() nie erreichen.
+    const auto outside = temp.directory.getChildFile ("evil.bfkastyle");
+    REQUIRE (outside.replaceWithText ("x"));
+    REQUIRE_FALSE (us.remove ("../evil", error));
+    CHECK (outside.existsAsFile());
+
+    // Eine Datei mit unsicherer id im Inhalt wird beim Laden verworfen.
+    juce::String loadError;
+    UserStyle evil = makeStyle ("../evil", "Boese");
+    CHECK_FALSE (StyleIO::save (sub.getChildFile ("evil2.bfkastyle"), evil, loadError));
+}

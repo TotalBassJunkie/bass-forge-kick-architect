@@ -104,6 +104,12 @@ public:
     /** Ordner, in den eingebettete Samples beim Laden entpackt werden. */
     static juce::File sampleCacheDirectory();
 
+    /** M27: Ablageordner der eingebetteten Samples eines Presets (je Inhalt eigener Unterordner). */
+    static juce::File sampleCacheDirectoryFor (const juce::ValueTree& presetRoot);
+
+    /** M26: geschaetzte Groesse der Einbettung (16-bit-WAV) ohne die Datei zu dekodieren; -1 bei Fehler. */
+    static juce::int64 estimateEmbeddedWavBytes (const juce::File& source);
+
     /**
      * Schreibt ein Modul-Preset (ein Kettenplatz als eigenstaendige Datei).
      *

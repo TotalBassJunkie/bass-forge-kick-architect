@@ -28,6 +28,25 @@ namespace
     /** Obergrenze der ein-/ausgeschalteten Module je Wurf. */
     constexpr int kMaxModuleToggles = 2;
 
+    /** M22: 53-Bit-Mapping wie RandomizerEngine::nextUnit(); std::uniform_*-Verteilungen
+        sind je Standardbibliothek verschieden, mt19937_64 selbst ist genormt. */
+    double nextUnit (std::mt19937_64& rng) noexcept
+    {
+        return (double) (rng() >> 11) * (1.0 / 9007199254740992.0);
+    }
+
+    double uniformReal (std::mt19937_64& rng, double lo, double hi) noexcept
+    {
+        return lo + (hi - lo) * nextUnit (rng);
+    }
+
+    /** Gleichverteilt in [lo, hi] (beide inklusive). */
+    int uniformInt (std::mt19937_64& rng, int lo, int hi) noexcept
+    {
+        const auto count = (double) (hi - lo + 1);
+        return std::clamp (lo + (int) (nextUnit (rng) * count), lo, hi);
+    }
+
     /** Normalisierter Wert -> Halbtoene. */
     double normToSemitones (double normalised) noexcept
     {
@@ -76,8 +95,7 @@ int ChaosEngine::applyTo (KickState& state, ChaosFlags useFlags)
     // --- 1. Pitch je Slot ---------------------------------------------------
     if (useFlags.pitch)
     {
-        std::uniform_real_distribution<double> dist (-kMaxPitchSemitones,
-                                                     kMaxPitchSemitones);
+        const double pitchRange = kMaxPitchSemitones;
 
         for (int slot = 0; slot < KickState::kNumSlots; ++slot)
         {
@@ -85,7 +103,7 @@ int ChaosEngine::applyTo (KickState& state, ChaosFlags useFlags)
 
             const double currentNorm = (double) state.getParam (id);
             const double currentEng  = normToSemitones (currentNorm);
-            const double delta       = dist (rng);
+            const double delta       = uniformReal (rng, -pitchRange, pitchRange);
 
             const double newEng = std::clamp (currentEng + delta,
                                               kPitchEngMin, kPitchEngMax);
@@ -98,15 +116,14 @@ int ChaosEngine::applyTo (KickState& state, ChaosFlags useFlags)
     // --- 2. Stretch je Slot -------------------------------------------------
     if (useFlags.stretch)
     {
-        std::uniform_real_distribution<double> dist (-kMaxStretchStep,
-                                                     kMaxStretchStep);
+        const double stretchRange = kMaxStretchStep;
 
         for (int slot = 0; slot < KickState::kNumSlots; ++slot)
         {
             const juce::String id = "l" + juce::String (slot) + "_stretch";
 
             const double currentNorm = (double) state.getParam (id);
-            const double newNorm     = std::clamp (currentNorm + dist (rng),
+            const double newNorm     = std::clamp (currentNorm + uniformReal (rng, -stretchRange, stretchRange),
                                                    0.0, 1.0);
 
             state.setParam (id, (float) newNorm);
@@ -122,14 +139,11 @@ int ChaosEngine::applyTo (KickState& state, ChaosFlags useFlags)
 
         if (count > 0)
         {
-            std::uniform_int_distribution<int> pickModule (0, count - 1);
-            std::uniform_int_distribution<int> pickToggles (0, kMaxModuleToggles);
-
-            const int toggles = pickToggles (rng);
+            const int toggles = uniformInt (rng, 0, kMaxModuleToggles);
 
             for (int i = 0; i < toggles; ++i)
             {
-                auto& module = modules[(size_t) pickModule (rng)];
+                auto& module = modules[(size_t) uniformInt (rng, 0, count - 1)];
                 module.enabled = ! module.enabled;
                 ++changes;
             }
@@ -141,7 +155,7 @@ int ChaosEngine::applyTo (KickState& state, ChaosFlags useFlags)
     {
         auto& modules = state.fxChain().modules;
 
-        std::uniform_real_distribution<double> dist (-kMaxMixStep, kMaxMixStep);
+        const double mixRange = kMaxMixStep;
 
         for (auto& module : modules)
         {
@@ -149,7 +163,7 @@ int ChaosEngine::applyTo (KickState& state, ChaosFlags useFlags)
                 continue;
 
             const double currentMix = (double) module.mix;
-            module.mix = (float) std::clamp (currentMix + dist (rng), 0.0, 1.0);
+            module.mix = (float) std::clamp (currentMix + uniformReal (rng, -mixRange, mixRange), 0.0, 1.0);
             ++changes;
         }
     }

@@ -181,42 +181,51 @@ bool AnalysisCache::save() const
     if (! parent.isDirectory() && parent.getFullPathName().isNotEmpty())
         parent.createDirectory();
 
-    // FileOutputStream oeffnet mit Truncate; ein alter, laengerer Stand kann
-    // damit keine Reste hinterlassen.
-    juce::FileOutputStream out (cacheFile);
+    // M24: atomar. Erst in eine Temp-Datei neben dem Ziel schreiben und diese
+    // nur bei vollem Erfolg ueber den alten Cache legen; ein Schreibfehler
+    // laesst den alten Stand unangetastet.
+    juce::TemporaryFile temp (cacheFile);
 
-    if (! out.openedOk())
-        return false;
+    bool ok = false;
 
-    char header[kMagicLength] = {};
-    copyMagic (header);
-
-    // Jeder Schreibvorgang meldet seinen Erfolg; bei einem Fehler werden die
-    // restlichen Aufrufe uebersprungen (Kurzschluss).
-    bool ok = out.write (header, (size_t) kMagicLength);
-    ok = ok && out.writeInt (kVersion);
-    ok = ok && out.writeInt ((int) entries.size());
-
-    for (const auto& entry : entries)
     {
-        const auto keyLength = (int) entry.sampleKey.getNumBytesAsUTF8();
-        const auto utf8 = entry.sampleKey.toRawUTF8();
+        juce::FileOutputStream out (temp.getFile());
 
-        ok = ok && out.writeInt (keyLength);
-        ok = ok && out.write (utf8, (size_t) keyLength);
+        if (! out.openedOk())
+            return false;
 
-        ok = ok && out.writeInt64 (entry.fileSize);
-        ok = ok && out.writeInt64 (entry.modificationTime);
-        ok = ok && out.writeInt (entry.analysis.keyNote);
-        ok = ok && out.writeDouble (entry.analysis.bpm);
-        ok = ok && out.writeDouble (entry.analysis.onsetSeconds);
-        ok = ok && out.writeDouble (entry.analysis.lengthSeconds);
-        ok = ok && out.writeDouble (entry.analysis.confidence);
-    }
+        char header[kMagicLength] = {};
+        copyMagic (header);
 
-    out.flush();
+        // Jeder Schreibvorgang meldet seinen Erfolg; bei einem Fehler werden die
+        // restlichen Aufrufe uebersprungen (Kurzschluss).
+        ok = out.write (header, (size_t) kMagicLength);
+        ok = ok && out.writeInt (kVersion);
+        ok = ok && out.writeInt ((int) entries.size());
 
-    return ok;
+        for (const auto& entry : entries)
+        {
+            const auto keyLength = (int) entry.sampleKey.getNumBytesAsUTF8();
+            const auto utf8 = entry.sampleKey.toRawUTF8();
+
+            ok = ok && out.writeInt (keyLength);
+            ok = ok && out.write (utf8, (size_t) keyLength);
+
+            ok = ok && out.writeInt64 (entry.fileSize);
+            ok = ok && out.writeInt64 (entry.modificationTime);
+            ok = ok && out.writeInt (entry.analysis.keyNote);
+            ok = ok && out.writeDouble (entry.analysis.bpm);
+            ok = ok && out.writeDouble (entry.analysis.onsetSeconds);
+            ok = ok && out.writeDouble (entry.analysis.lengthSeconds);
+            ok = ok && out.writeDouble (entry.analysis.confidence);
+        }
+
+        out.flush();
+        ok = ok && ! out.getStatus().failed();
+    }   // Stream schliesst hier, bevor die Datei ersetzt wird.
+
+    // Bei einem Fehler raeumt der TemporaryFile-Destruktor die Temp-Datei auf.
+    return ok && temp.overwriteTargetFileWithTemporary();
 }
 
 std::optional<SampleAnalysis> AnalysisCache::lookup (const juce::String& sampleKey,

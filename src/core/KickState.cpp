@@ -299,7 +299,8 @@ juce::ValueTree KickState::toValueTree() const
     {
         juce::ValueTree p (kPType);
         p.setProperty ("id", all[i].id, nullptr);
-        p.setProperty ("v", paramValues[i], nullptr);
+        // M28: Spec parameter-normalisation.md 8.6 - float32, 9 Nachkommastellen.
+        p.setProperty ("v", juce::String ((double) paramValues[i], 9), nullptr);
         params.appendChild (p, nullptr);
     }
     root.appendChild (params, nullptr);
@@ -369,6 +370,11 @@ std::optional<KickState> KickState::fromValueTree (const juce::ValueTree& tree, 
         const auto p = params.getChild (i);
         const auto id = p.getProperty ("id", "").toString();
         if (id.isEmpty())
+            continue;
+
+        // M25: eine unbekannte ID (Preset aus einer neueren Generation) still
+        // ueberspringen; setParam wuerde jassertfalse ausloesen.
+        if (ParameterRegistry::get().find (id) == nullptr)
             continue;
 
         state.setParam (id, (float) (double) p.getProperty ("v", 0.0));

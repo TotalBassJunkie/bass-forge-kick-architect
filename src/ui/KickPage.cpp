@@ -803,6 +803,13 @@ KickPage::KickPage (PluginProcessor& processor)
     keyHolder = std::make_unique<KeyStateHolder>();
     keyChip   = std::make_unique<KeyChip> (*keyHolder);
     keyChip->onChange = [this] { keyChip->repaint(); };
+
+    // M20: Die Tonart-Erkennung (KeyDetector/KeyTracker) ist nicht an die Engine
+    // angeschlossen; ein klickbarer Modus waere eine Insel ohne Wirkung. Bis zur
+    // Anbindung bleibt der Chip als Anzeige sichtbar, aber gesperrt.
+    keyChip->setEnabled (false);
+    keyChip->setAlpha (0.5f);
+    keyChip->setTooltip ("KEY: Tonart-Erkennung noch nicht an die Engine angebunden");
     addAndMakeVisible (*keyChip);
 
     // --- Style-Sidebar (B-82) ---------------------------------------------

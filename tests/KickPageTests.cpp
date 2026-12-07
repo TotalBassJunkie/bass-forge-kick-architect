@@ -576,3 +576,22 @@ TEST_CASE ("KICK-Seite M18: 50 Reglerereignisse -> hoechstens ein Visualiser-Ref
     page.flushPendingUpdates();
     CHECK (vis.refreshCount() == refreshesBefore + 1);
 }
+
+// M20: der KEY-Chip ist ohne Engine-Anbindung gesperrt und erklaert warum.
+TEST_CASE ("KICK-Seite: KEY-Chip ist gesperrt und hat einen Tooltip (M20)", "[ui][kickpage]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 128);
+
+    KickPage page (proc);
+
+    REQUIRE (page.keyChipView() != nullptr);
+    REQUIRE_FALSE (page.keyChipView()->isEnabled());
+    REQUIRE (page.keyChipView()->getTooltip().isNotEmpty());
+
+    const auto before = page.keyState().mode();
+    REQUIRE_FALSE (page.keyChipView()->cycleMode());
+    REQUIRE (page.keyState().mode() == before);
+}

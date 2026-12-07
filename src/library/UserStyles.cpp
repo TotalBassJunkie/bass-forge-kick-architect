@@ -58,7 +58,7 @@ bool UserStyles::addOrReplace (const UserStyle& style, juce::String& error)
 {
     if (! style.isValid())
     {
-        error = "Style braucht eine id und einen Namen.";
+        error = "Style braucht eine id (nur A-Z, a-z, 0-9, _ und -) und einen Namen.";
         return false;
     }
 
@@ -88,6 +88,13 @@ bool UserStyles::remove (const juce::String& id, juce::String& error)
     if (it == items.end())
     {
         error = "Style nicht gefunden.";
+        return false;
+    }
+
+    // M23: nie ausserhalb des Style-Ordners loeschen.
+    if (! UserStyle::isSafeId (id))
+    {
+        error = "Ungueltige Style-id.";
         return false;
     }
 

@@ -86,12 +86,8 @@ FxPage::FxPage (PluginProcessor& processor)
     addAndMakeVisible (demoButton);
 
     styleToolbarButton (loopButton, ui::theme::panelAlt, ui::theme::textDim);
-    loopButton.onClick = [this]
-    {
-        loopEnabled = ! loopEnabled;
-        lastTriggerMs = juce::Time::getMillisecondCounterHiRes();
-        updateToolbarLook();
-    };
+    loopButton.setTooltip ("Demo-Kick alle 1,5 s ausloesen (Loop)");
+    loopButton.onClick = [this] { setLoopEnabled (! loopEnabled); };
     addAndMakeVisible (loopButton);
 
     // --- Modul-Presets (Seitenleiste) -------------------------------------
@@ -842,8 +838,39 @@ void FxPage::resized()
 
 void FxPage::timerCallback()
 {
+    runTimerTick();
+}
+
+void FxPage::setLoopEnabled (bool shouldLoop)
+{
+    loopEnabled = shouldLoop;
+    lastTriggerMs = juce::Time::getMillisecondCounterHiRes();
+    updateToolbarLook();
+}
+
+void FxPage::runTimerTick (bool ignoreVisibility)
+{
+    // M17: eine unsichtbare Seite liest weder die Kette noch zeichnet sie.
+    if (! ignoreVisibility && ! isShowing())
+        return;
+
+    ++refreshTicks;
+
     for (auto& card : cards)
         card->refresh();
+
+    // M19: LOOP loest alle 1,5 s einen Kick aus (wie KickPage).
+    if (loopEnabled)
+    {
+        const auto now = juce::Time::getMillisecondCounterHiRes();
+
+        if (now - lastTriggerMs > 1500.0)
+        {
+            lastTriggerMs = now;
+            ++loopTriggers;
+            proc.triggerKick();
+        }
+    }
 
     repaint();
 }

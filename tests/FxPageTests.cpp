@@ -263,3 +263,66 @@ TEST_CASE ("H14: offenes Add-Menue, Seite zerstoeren, Queue pumpen", "[ui][edito
 
     REQUIRE (proc.getFxChain().modules.empty());
 }
+
+// M17: eine unsichtbare Seite aktualisiert ihre Karten nicht.
+TEST_CASE ("FX-Seite: Timer ohne Sichtbarkeit -> refresh-Zaehler 0 (M17)", "[ui][editor]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 128);
+
+    FxChain chain;
+    chain.modules.push_back (makeModule ("eq"));
+    proc.setFxChain (chain);
+
+    FxPage page (proc);
+    renderOnce (page, 1000, 620);
+
+    REQUIRE_FALSE (page.isShowing());
+
+    for (int i = 0; i < 5; ++i)
+        page.runTimerTick();
+
+    REQUIRE (page.refreshTickCount() == 0);
+
+    // Zur Gegenprobe: erzwungene Ticks laufen durch.
+    page.runTimerTick (true);
+    REQUIRE (page.refreshTickCount() == 1);
+}
+
+// M19: LOOP loest nach 1,5 s einen Kick aus.
+TEST_CASE ("FX-Seite: loopEnabled + Timer-Tick -> Trigger-Zaehler steigt (M19)", "[ui][editor]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 128);
+
+    FxPage page (proc);
+    renderOnce (page, 1000, 620);
+
+    // Ohne Loop passiert nie etwas.
+    page.runTimerTick (true);
+    REQUIRE (page.loopTriggerCount() == 0);
+
+    page.setLoopEnabled (true);
+    REQUIRE (page.isLoopEnabled());
+
+    // Direkt nach dem Einschalten ist die 1,5-s-Frist noch nicht um.
+    page.runTimerTick (true);
+    REQUIRE (page.loopTriggerCount() == 0);
+
+    juce::Thread::sleep (1600);
+    page.runTimerTick (true);
+    REQUIRE (page.loopTriggerCount() == 1);
+
+    // Schon wieder innerhalb der Frist: kein zweiter Kick.
+    page.runTimerTick (true);
+    REQUIRE (page.loopTriggerCount() == 1);
+
+    page.setLoopEnabled (false);
+    juce::Thread::sleep (1600);
+    page.runTimerTick (true);
+    REQUIRE (page.loopTriggerCount() == 1);
+}

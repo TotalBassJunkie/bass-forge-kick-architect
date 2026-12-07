@@ -263,6 +263,19 @@ namespace
                 continue;
 
             const auto source = sourceFileFor (*ref);
+            // M26: das Limit gegen die geschaetzte WAV-Groesse pruefen, bevor die
+            // Datei komplett dekodiert, WAV-kodiert und nach Base64 gewandelt wird.
+            const auto estimate = PresetIO::estimateEmbeddedWavBytes (source);
+
+            if (estimate < 0)
+                continue;   // fehlt oder nicht lesbar: Slot bleibt aussen vor
+
+            if (totalBytes + estimate > options.maxEmbeddedBytes)
+            {
+                error = "Preset zu gross: eingebettete Samples ueberschreiten das Limit.";
+                return false;
+            }
+
             juce::String base64;
             juce::int64 rawBytes = 0;
 
@@ -336,7 +349,9 @@ namespace
             if (! decodedOk || decoded.getDataSize() == 0)
                 continue;
 
-            const auto directory = PresetIO::sampleCacheDirectory();
+            // M27: je Preset-Inhalt ein eigener Unterordner, damit gleichnamige
+            // Samples verschiedener Presets sich nicht ueberschreiben.
+            const auto directory = PresetIO::sampleCacheDirectoryFor (root);
             directory.createDirectory();
 
             const auto target = directory.getChildFile (fileName);
@@ -398,6 +413,57 @@ juce::File PresetIO::sampleCacheDirectory()
                .getChildFile ("BassForge")
                .getChildFile ("KickArchitect")
                .getChildFile ("SampleCache");
+}
+
+juce::File PresetIO::sampleCacheDirectoryFor (const juce::ValueTree& presetRoot)
+{
+    // Der Name ist ein Hash ueber alle eingebetteten Samples (Slot, Dateiname,
+    // Daten): gleicher Inhalt -> gleicher Ordner (Neuladen ist idempotent),
+    // anderer Inhalt -> anderer Ordner, auch bei gleichem Dateinamen.
+    juce::MemoryOutputStream key;
+    const auto samplesTree = presetRoot.getChildWithName (kSamplesType);
+
+    for (int i = 0; i < samplesTree.getNumChildren(); ++i)
+    {
+        const auto sample = samplesTree.getChild (i);
+        key << sample.getProperty ("slot", -1).toString() << '|'
+            << sample.getProperty ("fileName", "").toString() << '|'
+            << sample.getProperty ("data", "").toString() << '\n';
+    }
+
+    // juce_cryptography ist nicht eingebunden: zwei unabhaengige 64-Bit-Hashes
+    // (plus Laenge) ergeben einen ausreichend kollisionsfesten Ordnernamen.
+    const auto text = key.toString();
+    const auto name = juce::String::toHexString (text.hashCode64())
+                      + juce::String::toHexString (("#" + text).hashCode64())
+                      + juce::String::toHexString ((juce::int64) text.length());
+
+    return sampleCacheDirectory().getChildFile (name);
+}
+
+namespace
+{
+    constexpr juce::int64 kWavHeaderBytes = 104;
+}
+
+juce::int64 PresetIO::estimateEmbeddedWavBytes (const juce::File& source)
+{
+    if (! source.existsAsFile())
+        return -1;
+
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+
+    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (source));
+
+    if (reader == nullptr || reader->lengthInSamples <= 0)
+        return -1;
+
+    // Spiegelt readSampleAsBase64: hoechstens 2^26 Samples, 1..2 Kanaele, 16 Bit, JUCE-WAV-Kopf (RIFF 12 + JUNK 60 + fmt 24 + data 8).
+    const auto numSamples  = juce::jmin (reader->lengthInSamples, (juce::int64) (1 << 26));
+    const auto numChannels = (juce::int64) juce::jlimit (1u, 2u, reader->numChannels);
+
+    return numSamples * numChannels * 2 + kWavHeaderBytes;
 }
 
 // ---------------------------------------------------------------------------

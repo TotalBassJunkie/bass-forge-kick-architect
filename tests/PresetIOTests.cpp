@@ -411,3 +411,73 @@ TEST_CASE ("Kette: Werkskette ist definiert und serialisierbar", "[preset][chain
         CHECK_FALSE (module.data.isValid());
     }
 }
+
+// M25: unbekannte Parameter-ID (Preset aus neuerer Generation) -> kein Assert, Rest bleibt.
+TEST_CASE ("Preset: unbekannte Parameter-ID wird still uebersprungen (M25)", "[preset]")
+{
+    KickState src;
+    src.setParam ("l0_pitch", 0.25f);
+
+    auto tree = src.toValueTree();
+    auto params = tree.getChildWithName ("Params");
+    REQUIRE (params.isValid());
+
+    juce::ValueTree future ("P");
+    future.setProperty ("id", "l0_zukunft", nullptr);
+    future.setProperty ("v", 0.9, nullptr);
+    params.appendChild (future, nullptr);
+
+    // jassertfalse wuerde im Debug-Build (Catch2 ohne Debugger) abbrechen.
+    juce::String error;
+    const auto restored = KickState::fromValueTree (tree, error);
+
+    REQUIRE (restored.has_value());
+    REQUIRE_THAT (restored->getParam ("l0_pitch"), WithinAbs (0.25, 1e-6));
+}
+
+// M28: Spec-Schreibpflicht - 9 Nachkommastellen bei Parametern, 4 bei fx.
+TEST_CASE ("Preset: Parameter mit 9, fx-Werte mit 4 Nachkommastellen (M28)", "[preset]")
+{
+    KickState src;
+    src.setParam ("l0_pitch", 0.7f);
+
+    FxChain chain;
+    FxModuleState module;
+    module.type    = "eq";
+    module.enabled = true;
+    module.mix     = 0.1883049f;
+    module.outGain = 1.0f;
+    chain.modules.push_back (module);
+    src.fxChain() = chain;
+
+    const auto tree = src.toValueTree();
+
+    bool found = false;
+
+    for (const auto p : tree.getChildWithName ("Params"))
+    {
+        if (p.getProperty ("id").toString() != "l0_pitch")
+            continue;
+
+        found = true;
+        const auto text = p.getProperty ("v").toString();
+        INFO (text);
+        // float32 0.7f = 0.699999988 (9 Stellen, kein 17-stelliger Roundtrip-String).
+        REQUIRE (text == "0.699999988");
+    }
+
+    REQUIRE (found);
+
+    const auto fx = tree.getChildWithName ("FxChain");
+    REQUIRE (fx.isValid());
+    REQUIRE (fx.getNumChildren() >= 1);
+    REQUIRE (fx.getChild (0).getProperty ("mix").toString() == "0.1883");
+    REQUIRE (fx.getChild (0).getProperty ("outGain").toString() == "1.0000");
+
+    // Der Rundweg liest die Strings wieder als Zahlen.
+    juce::String error;
+    const auto restored = KickState::fromValueTree (tree, error);
+    REQUIRE (restored.has_value());
+    REQUIRE_THAT (restored->getParam ("l0_pitch"), WithinAbs (0.7, 1e-6));
+    REQUIRE_THAT (restored->fxChain().modules[0].mix, WithinAbs (0.1883, 1e-6));
+}

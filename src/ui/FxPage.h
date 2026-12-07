@@ -45,6 +45,18 @@ public:
     /** Markiert einen Kettenplatz und scrollt ihn in die Ansicht. */
     void selectSlot (int slot);
 
+    /** M19: Loop-Wiedergabe (Demo-Kick alle 1,5 s) schalten / abfragen. */
+    void setLoopEnabled (bool shouldLoop);
+    bool isLoopEnabled() const noexcept { return loopEnabled; }
+
+    /** M17/M19: ein Timer-Tick. Unsichtbar (`isShowing()` false) passiert nichts, ausser
+        `ignoreVisibility` ist gesetzt (Tests: die Komponente haengt in keinem Fenster). */
+    void runTimerTick (bool ignoreVisibility = false);
+
+    /** Zaehler fuer Tests: ausgefuehrte Refresh-Ticks bzw. ausgeloeste Loop-Kicks. */
+    int refreshTickCount() const noexcept { return refreshTicks; }
+    int loopTriggerCount() const noexcept { return loopTriggers; }
+
 private:
     void timerCallback() override;
 
@@ -117,6 +129,8 @@ private:
     /** Loop-Wiedergabe (Demo-Kick alle 1,5 s). */
     bool   loopEnabled = false;
     double lastTriggerMs = 0.0;
+    int    refreshTicks = 0;
+    int    loopTriggers = 0;
 
     juce::Rectangle<int> sidebarBounds;
     juce::Rectangle<int> listArea;

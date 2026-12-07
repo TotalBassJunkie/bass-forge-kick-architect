@@ -19,8 +19,9 @@ juce::ValueTree fxChainToValueTree (const FxChain& chain)
         juce::ValueTree module (kModuleType);
         module.setProperty ("type", m.type, nullptr);
         module.setProperty ("on", m.enabled, nullptr);
-        module.setProperty ("mix", m.mix, nullptr);
-        module.setProperty ("outGain", m.outGain, nullptr);
+        // M28: Spec fx-param-bridge.md 2 - fx-Werte mit 4 Nachkommastellen.
+        module.setProperty ("mix", juce::String ((double) m.mix, 4), nullptr);
+        module.setProperty ("outGain", juce::String ((double) m.outGain, 4), nullptr);
 
         if (m.data.isValid())
             module.appendChild (m.data.createCopy(), nullptr);

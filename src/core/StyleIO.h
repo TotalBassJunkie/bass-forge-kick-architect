@@ -20,7 +20,26 @@ struct UserStyle
     bool  freeBuild     = false;
     juce::String notes;       ///< freier Text
 
-    bool isValid() const noexcept { return id.isNotEmpty() && name.isNotEmpty(); }
+    /** M23: die id wird zum Dateinamen - nur [A-Za-z0-9_-], nicht leer
+        (kein "..", keine Pfadtrenner). */
+    static bool isSafeId (const juce::String& candidate) noexcept
+    {
+        if (candidate.isEmpty())
+            return false;
+
+        for (auto c : candidate)
+        {
+            const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+                            || (c >= '0' && c <= '9') || c == '_' || c == '-';
+
+            if (! ok)
+                return false;
+        }
+
+        return true;
+    }
+
+    bool isValid() const noexcept { return isSafeId (id) && name.isNotEmpty(); }
 };
 
 /**

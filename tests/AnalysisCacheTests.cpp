@@ -154,3 +154,44 @@ TEST_CASE ("Analyse-Cache: mehrere Eintraege ueberleben den Rundweg", "[library]
     // Nicht gespeicherte Schluessel bleiben Miss.
     REQUIRE_FALSE (d.lookup ("d.wav", 400, 500).has_value());
 }
+
+TEST_CASE ("Analyse-Cache: Schreibfehler laesst den alten Cache ladbar (M24)", "[library][cache]")
+{
+    juce::File dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("bfka_analysis_cache_atomic");
+    dir.deleteRecursively();
+    dir.createDirectory();
+    auto file = dir.getChildFile ("analysis.bin");
+
+    AnalysisCache c (file);
+    c.store ("alt.wav", 1, 2, { 3, 100.0, 0.02, 0.4, 0.8 });
+    REQUIRE (c.save());
+
+    // Kein Temp-Rest nach erfolgreichem Speichern.
+    REQUIRE (dir.getNumberOfChildFiles (juce::File::findFiles) == 1);
+
+    // Neuer Stand; das Ersetzen scheitert, solange die Zieldatei offen ist
+    // (Windows verweigert das Ersetzen einer gelesenen Datei).
+    AnalysisCache neu (file);
+    neu.store ("neu.wav", 5, 6, { 7, 140.0, 0.03, 0.6, 0.7 });
+
+    bool saved = true;
+    {
+        juce::FileInputStream hold (file);
+        REQUIRE (hold.openedOk());
+        saved = neu.save();
+    }
+
+    // Egal ob das System das Ersetzen erlaubt: die Datei ist nie halb
+    // geschrieben, und es bleibt keine Temp-Datei liegen.
+    AnalysisCache check (file);
+    REQUIRE (check.load());
+
+    if (saved)
+        REQUIRE (check.lookup ("neu.wav", 5, 6).has_value());
+    else
+        REQUIRE (check.lookup ("alt.wav", 1, 2).has_value());
+
+    REQUIRE (dir.getNumberOfChildFiles (juce::File::findFiles) == 1);
+
+    dir.deleteRecursively();
+}
