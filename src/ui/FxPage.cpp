@@ -137,9 +137,10 @@ void FxPage::applyChainToProcessor()
 {
     // Add/Remove/Move/Preset aendern die Modulinstanzen: der Audio-Thread darf
     // waehrend des Rebuilds nicht verarbeiten.
-    proc.suspendProcessing (true);
-    proc.setFxChain (model.chain());
-    proc.suspendProcessing (false);
+    {
+        ScopedAudioSuspend suspend (proc);
+        proc.setFxChain (model.chain());
+    }
 
     rebuildCards();
     updateToolbarLook();

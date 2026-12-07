@@ -8,7 +8,9 @@
 #include "engine/KickAssembler.h"
 #include "engine/KickRenderer.h"
 #include "fx/FxChainProcessor.h"
+#include "plugin/PluginProcessor.h"
 
+#include <cmath>
 #include <memory>
 
 using namespace bfka;
@@ -196,4 +198,163 @@ TEST_CASE ("Haertung: FX-Kette ohne prepare ist harmlos", "[robust][fx]")
 
     REQUIRE_NOTHROW (fx.process (out));
     REQUIRE (out.getMagnitude (0, 128) == 0.0f);
+}
+
+// =========================================================================
+// K1: Audio-Thread-Klammer (ScopedAudioSuspend)
+// =========================================================================
+namespace
+{
+    /** Schreibt eine kurze Sinus-WAV (0,1 s, 48 kHz, mono). */
+    juce::File writeSuspendTestWav (const TempDir& temp, const juce::String& name)
+    {
+        const auto sampleRate = 48000.0;
+        const auto numSamples = 4800;
+
+        juce::AudioBuffer<float> buffer (1, numSamples);
+
+        for (int i = 0; i < numSamples; ++i)
+            buffer.setSample (0, i, 0.5f * (float) std::sin (2.0 * juce::MathConstants<double>::pi
+                                                             * 220.0 * (double) i / sampleRate));
+
+        const auto file = temp.file (name);
+        std::unique_ptr<juce::FileOutputStream> stream (file.createOutputStream());
+        REQUIRE (stream != nullptr);
+
+        juce::WavAudioFormat format;
+        std::unique_ptr<juce::AudioFormatWriter> writer (
+            format.createWriterFor (stream.get(), sampleRate, 1, 16, {}, 0));
+
+        REQUIRE (writer != nullptr);
+        stream.release();   // der Writer uebernimmt den Stream
+
+        REQUIRE (writer->writeFromAudioSampleBuffer (buffer, 0, numSamples));
+        writer.reset();
+
+        return file;
+    }
+} // namespace
+
+TEST_CASE ("K1: ScopedAudioSuspend verschachtelt korrekt", "[plugin][threading]")
+{
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 128);
+
+    REQUIRE_FALSE (proc.isSuspended());
+
+    {
+        ScopedAudioSuspend outer (proc);
+        CHECK (proc.isSuspended());
+
+        {
+            ScopedAudioSuspend inner (proc);
+            CHECK (proc.isSuspended());
+        }
+
+        // Der innere Waechter darf den aeusseren Bereich nicht freigeben.
+        CHECK (proc.isSuspended());
+
+        // Auch die Prozessor-Pfade, die selbst klammern, bleiben darin gesperrt.
+        proc.applyState (proc.captureState());
+        CHECK (proc.isSuspended());
+
+        proc.loadFxDemoChain();
+        CHECK (proc.isSuspended());
+    }
+
+    CHECK_FALSE (proc.isSuspended());
+}
+
+TEST_CASE ("K1: ScopedAudioSuspend gibt einen vorher gesperrten Prozessor nicht frei",
+           "[plugin][threading]")
+{
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 128);
+
+    proc.suspendProcessing (true);
+
+    {
+        ScopedAudioSuspend guard (proc);
+        CHECK (proc.isSuspended());
+    }
+
+    CHECK (proc.isSuspended());
+    proc.suspendProcessing (false);
+}
+
+TEST_CASE ("K1: Message-Thread-Pfade lassen den Prozessor nicht gesperrt zurueck",
+           "[plugin][threading]")
+{
+    TempDir temp;
+
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 128);
+
+    const auto wav = writeSuspendTestWav (temp, "k1.wav");
+    REQUIRE (wav.existsAsFile());
+
+    juce::String error;
+
+    // Slot belegen und leeren.
+    REQUIRE (proc.setSlotSample (2, wav, error));
+    CHECK_FALSE (proc.isSuspended());
+
+    proc.applySlotSettings (2);
+    CHECK_FALSE (proc.isSuspended());
+
+    proc.applyAllSlotSettings();
+    CHECK_FALSE (proc.isSuspended());
+
+    proc.triggerKick();
+    CHECK_FALSE (proc.isSuspended());
+
+    proc.clearSlotSample (2);
+    CHECK_FALSE (proc.isSuspended());
+    CHECK_FALSE (proc.isSlotFilled (2));
+
+    // Fehlerpfad: ungueltiger Slot / fehlende Datei darf nichts sperren.
+    CHECK_FALSE (proc.setSlotSample (99, wav, error));
+    CHECK_FALSE (proc.setSlotSample (0, temp.file ("fehlt.wav"), error));
+    CHECK_FALSE (proc.isSuspended());
+
+    // Undo/Redo ueber einen echten Zustandsschritt.
+    proc.beginStateEdit ("Slot laden");
+    REQUIRE (proc.setSlotSample (4, wav, error));
+    proc.endStateEdit();
+    CHECK_FALSE (proc.isSuspended());
+
+    CHECK (proc.undo());
+    CHECK_FALSE (proc.isSuspended());
+
+    CHECK (proc.redo());
+    CHECK_FALSE (proc.isSuspended());
+
+    // Projekt-Recall.
+    juce::MemoryBlock block;
+    proc.getStateInformation (block);
+    REQUIRE (block.getSize() > 0);
+
+    proc.setStateInformation (block.getData(), (int) block.getSize());
+    CHECK_FALSE (proc.isSuspended());
+
+    // Kette und Presets.
+    proc.loadFxDemoChain();
+    CHECK_FALSE (proc.isSuspended());
+
+    const auto presetFile = temp.file ("preset-k1");
+    PresetInfo info;
+    info.name = "K1";
+    REQUIRE (proc.savePreset (presetFile, info, error));
+
+    const auto saved = temp.directory.findChildFiles (juce::File::findFiles, false, "preset-k1*");
+    REQUIRE (saved.size() == 1);
+    CHECK (proc.loadPreset (saved.getReference (0), error));
+    CHECK_FALSE (proc.isSuspended());
+
+    proc.storeComparisonState (0);
+    CHECK (proc.restoreComparisonState (0));
+    CHECK_FALSE (proc.isSuspended());
+
+    CHECK (proc.exportKickToFile (temp.file ("k1-export.wav"), error));
+    CHECK_FALSE (proc.isSuspended());
 }

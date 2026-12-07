@@ -19,6 +19,38 @@ namespace bfka
 {
 
 /**
+ * K1 (Audit 2026-11-18): klammert Engine-/Ketten-Mutationen vom Message-
+ * Thread gegen den Audio-Thread. `suspendProcessing()` ist in JUCE ein
+ * einfacher Schalter, kein Zaehler; damit verschachtelte Aufrufe (z. B.
+ * `startDemoKick()` -> `applyState()` -> `setFxChain()`) den Audio-Thread nicht
+ * zu frueh freigeben, stellt der Waechter den vorherigen Zustand wieder her.
+ *
+ * Nur auf dem Message-Thread (oder offline) verwenden - NIE aus `processBlock()`
+ * oder `prepareToPlay()` heraus: `suspendProcessing()` nimmt das Callback-Lock.
+ */
+class ScopedAudioSuspend final
+{
+public:
+    explicit ScopedAudioSuspend (juce::AudioProcessor& processor)
+        : proc (processor), wasSuspended (processor.isSuspended())
+    {
+        proc.suspendProcessing (true);
+    }
+
+    ~ScopedAudioSuspend()
+    {
+        if (! wasSuspended)
+            proc.suspendProcessing (false);
+    }
+
+private:
+    juce::AudioProcessor& proc;
+    bool wasSuspended;
+
+    JUCE_DECLARE_NON_COPYABLE (ScopedAudioSuspend)
+};
+
+/**
  * Der Plugin-Prozessor.
 
  * Phase P0: Rahmen, Parameterbaum, Zustandsspeicherung und ein stummer

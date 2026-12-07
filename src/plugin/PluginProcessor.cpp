@@ -15,38 +15,6 @@
 namespace bfka
 {
 
-namespace
-{
-    /**
-     * K1 (Audit 2026-11-18): klammert Engine-/Ketten-Mutationen vom Message-
-     * Thread gegen den Audio-Thread. `suspendProcessing()` ist in JUCE ein
-     * einfacher Schalter, kein Zaehler; damit verschachtelte Aufrufe (z. B.
-     * `startDemoKick()` -> `applyState()`) den Audio-Thread nicht zu frueh
-     * freigeben, stellt der Waechter den vorherigen Zustand wieder her.
-     */
-    class ScopedAudioSuspend final
-    {
-    public:
-        explicit ScopedAudioSuspend (juce::AudioProcessor& processor)
-            : proc (processor), wasSuspended (processor.isSuspended())
-        {
-            proc.suspendProcessing (true);
-        }
-
-        ~ScopedAudioSuspend()
-        {
-            if (! wasSuspended)
-                proc.suspendProcessing (false);
-        }
-
-    private:
-        juce::AudioProcessor& proc;
-        bool wasSuspended;
-
-        JUCE_DECLARE_NON_COPYABLE (ScopedAudioSuspend)
-    };
-} // namespace
-
 PluginProcessor::PluginProcessor()
     : juce::AudioProcessor (BusesProperties()
                                 // Detektor-Quellen (B-146), beide optional:
@@ -181,9 +149,11 @@ bool PluginProcessor::exportKickToFile (const juce::File& file, juce::String& er
 {
     const double rate = juce::jmax (8000.0, getSampleRate() > 0.0 ? getSampleRate() : 48000.0);
 
-    suspendProcessing (true);
-    const auto rendered = OfflineRenderer::render (renderer, fxChain, rate, 512, 0.0);
-    suspendProcessing (false);
+    OfflineRenderResult rendered;
+    {
+        ScopedAudioSuspend suspend (*this);
+        rendered = OfflineRenderer::render (renderer, fxChain, rate, 512, 0.0);
+    }
 
     if (! rendered.ok)
     {
@@ -1360,10 +1330,12 @@ bool PluginProcessor::loadPreset (const juce::File& file, juce::String& error)
         return false;
 
     // Parameter + Kette uebernehmen; der Rebuild der Engine darf nicht mit dem
-    // Audio-Thread kollidieren.
-    suspendProcessing (true);
-    applyState (data->state);
-    suspendProcessing (false);
+    // Audio-Thread kollidieren (`applyState()` klammert selbst; hier explizit,
+    // damit die Absicht am Aufrufer sichtbar bleibt).
+    {
+        ScopedAudioSuspend suspend (*this);
+        applyState (data->state);
+    }
 
     lastLoadReport = "Preset geladen: " + file.getFileName();
     log::i (lastLoadReport);
@@ -1429,9 +1401,10 @@ bool PluginProcessor::loadModulePreset (int slot, const juce::File& file, juce::
 
     currentChain.modules[(size_t) slot] = std::move (loaded);
 
-    suspendProcessing (true);
-    setFxChain (currentChain);
-    suspendProcessing (false);
+    {
+        ScopedAudioSuspend suspend (*this);
+        setFxChain (currentChain);
+    }
 
     lastLoadReport = "Modul-Preset geladen: " + file.getFileName();
     log::i (lastLoadReport);
@@ -1457,9 +1430,10 @@ bool PluginProcessor::restoreComparisonState (int index)
     if (! stored.has_value())
         return false;
 
-    suspendProcessing (true);
-    applyState (*stored);
-    suspendProcessing (false);
+    {
+        ScopedAudioSuspend suspend (*this);
+        applyState (*stored);
+    }
 
     activeComparison.store (index);
     return true;

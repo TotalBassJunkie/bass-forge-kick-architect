@@ -16,7 +16,7 @@ geklammert; keine rohen suspendProcessing(true/false) mehr, die verschachtelt zu
 freigeben; PluginEditor onPresetActivated, triggerKick, KickShaperView abgedeckt.
 Success Criteria: grep zeigt keine ungeschuetzten Aufrufer; Threading-Test vorhanden.
 Tests: RobustnessTests [plugin][threading].
-Status: Not Started
+Status: Complete (545 Testfaelle gruen)
 
 ## Phase B — HOCH-DSP
 Goal: H1, H3, H4, H5, H6, H8, H9, H10.

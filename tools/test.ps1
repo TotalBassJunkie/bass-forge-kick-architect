@@ -33,5 +33,11 @@ $exe = Get-ChildItem $buildDir -Recurse -Filter 'BFKA_Tests.exe' -ErrorAction Si
 if (-not $exe) { throw 'BFKA_Tests.exe nicht gefunden' }
 
 Write-Host "Fuehre $($exe.FullName) aus" -ForegroundColor Cyan
-& $exe.FullName
-exit $LASTEXITCODE
+# Catch2 schreibt auf stderr/stdout; unter 'Stop' wuerde jede stderr-Zeile des
+# Test-Exes (PowerShell 5.1: NativeCommandError) als Abbruch gewertet. Deshalb
+# nur den Exitcode des Programms auswerten.
+$ErrorActionPreference = 'Continue'
+& $exe.FullName | ForEach-Object { Write-Host $_ }
+$testCode = $LASTEXITCODE
+$ErrorActionPreference = $prev
+exit $testCode
