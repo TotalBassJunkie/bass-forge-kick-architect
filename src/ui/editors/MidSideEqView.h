@@ -50,6 +50,9 @@ public:
     /** Anzahl der aktuell angezeigten Bandknoten (Diagnose/Test). */
     int nodeCount() const noexcept { return (int) nodes.size(); }
 
+    /** Mittelpunkt des Knotens in Komponentenkoordinaten (Diagnose/Test). */
+    juce::Point<int> nodeCentre (int index) const;
+
     void paintContent (juce::Graphics& g, juce::Rectangle<int> contentArea) override;
     void resized() override;
 
@@ -88,7 +91,10 @@ private:
     int  nodeAt (juce::Point<int> position) const;
 
     void readBandsFromModule();
-    void writeBandsToModule();
+    /** Schreibt die Baender ins Modul; `writeBackNow` false = erst bei mouseUp (N36). */
+    void writeBandsToModule (bool writeBackNow);
+    /** Beendet eine Geste: Writeback nachholen, Undo-Schritt schliessen. */
+    void endGesture();
     void removeNode (int index);
     void refreshControls();
 
@@ -103,6 +109,9 @@ private:
     int  activeNode = -1;
     int  dragNode   = -1;
     bool dragging   = false;
+
+    /** N25: Abstand Knotenmitte - Mausposition beim Greifen (Pixel). */
+    juce::Point<int> dragGrabOffset;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MidSideEqView)
 };

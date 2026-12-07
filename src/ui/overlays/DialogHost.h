@@ -15,8 +15,14 @@ namespace bfka
  * Kein showModalDialog, kein eigener Message-Loop: das Overlay liegt als
  * Kind ueber der Seite, dunkelt den Hintergrund ab und faengt Klicks.
  * Escape schliesst das oberste Overlay, Enter reicht an das Overlay weiter.
+ *
+ * N33: Fokus-Falle. Solange ein Overlay offen ist, bleibt der Tastaturfokus im
+ * obersten Overlay: Tab/Shift+Tab rotieren dort, und wandert der Fokus in die
+ * abgedunkelte Seite dahinter (Klick, Fremdfokus), holt der Host ihn zurueck.
+ * So kann eine Leertaste keine Aktionen der Seite darunter ausloesen.
  */
-class OverlayHost final : public juce::Component
+class OverlayHost final : public juce::Component,
+                          private juce::FocusChangeListener
 {
 public:
     OverlayHost();
@@ -40,6 +46,16 @@ public:
     bool keyPressed (const juce::KeyPress& key) override;
     void mouseDown (const juce::MouseEvent& event) override;
 
+    /**
+     * N33: Fokus-Falle. Liegt `focused` im selben Fenster, aber ausserhalb des
+     * Hosts, holt diese Funktion den Fokus in das oberste Overlay zurueck.
+     * @returns true, wenn umgeleitet wurde.
+     */
+    bool reclaimFocusIfOutside (juce::Component* focused);
+
+    /** N33: Tab-Rotation im obersten Overlay (true = Fokus wurde bewegt). */
+    bool cycleFocus (bool backwards);
+
     /** Wird gerufen, wenn der Stapel leer wird. */
     std::function<void()> onAllClosed;
 
@@ -51,9 +67,16 @@ public:
     juce::Button* closeButton() noexcept { return &closeButton_; }
 
 private:
+    void globalFocusChanged (juce::Component* focusedComponent) override;
+    void startFocusTrap();
+    void stopFocusTrap();
+    juce::Component* topOverlay() const noexcept;
+
     void updateVisibility();
     std::vector<std::unique_ptr<juce::Component>> stack;
     juce::TextButton closeButton_ { "X" };
+    bool focusTrapActive = false;
+    bool reclaimingFocus = false;
     static constexpr int kOverlayInset = 24;
     static constexpr int kCloseButtonSize = 28;
 };

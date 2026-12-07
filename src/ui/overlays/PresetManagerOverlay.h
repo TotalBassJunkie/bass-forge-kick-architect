@@ -72,6 +72,13 @@ public:
     juce::String rowName (int row) const;
     void selectRow (int row);
     int  selectedRow() const noexcept { return selected; }
+
+    /** N31: erste sichtbare Zeile der scrollbaren Liste. */
+    int  firstVisibleRow() const noexcept { return firstVisible; }
+    /** N31: liegt die Zeile (ganz) im sichtbaren Teil der Liste? */
+    bool isRowVisible (int row) const;
+    /** N31: Flaeche der Zeile in Komponentenkoordinaten (leer, wenn nicht sichtbar). */
+    juce::Rectangle<int> visibleRowBounds (int row) const;
     /** Fuehrt eine Aktion auf der Auswahl aus und gibt das Ergebnis zurueck. */
     bool renameSelected (const juce::String& newName, juce::String& error);
     bool duplicateSelected (juce::String& error);
@@ -85,6 +92,7 @@ public:
     bool keyPressed (const juce::KeyPress&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
 private:
     /** Uebernimmt den Manager-Stand in die Liste und klemmt die Auswahl. */
@@ -96,6 +104,12 @@ private:
     juce::Rectangle<int> listArea() const;
     juce::Rectangle<int> rowArea (int row) const;
     int rowAt (juce::Point<int> position) const;
+
+    /** N31: Anzahl der in der Liste ganz sichtbaren Zeilen (mindestens 1). */
+    int  visibleRowCapacity() const;
+    /** N31: haelt Auswahl im Fenster und `firstVisible` im gueltigen Bereich. */
+    void ensureSelectionVisible();
+    void clampFirstVisible();
 
     void activateRename();
     void activateDuplicate();
@@ -112,6 +126,7 @@ private:
     juce::Label      statusLabel;
 
     int selected = -1;
+    int firstVisible = 0;   ///< N31: Scroll-Versatz der Liste (Zeilen)
 
     static constexpr int kRowHeight   = 24;
     static constexpr int kSideWidth   = 200;

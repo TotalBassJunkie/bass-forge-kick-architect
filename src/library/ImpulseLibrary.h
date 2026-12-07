@@ -31,6 +31,17 @@ public:
     void setFactoryDirectory (const juce::File& directory);
     void setUserDirectory (const juce::File& directory);
 
+    /**
+     * N34: prozessweit geteilte Bibliothek. Wird beim ersten Zugriff einmal
+     * gescannt; die Struktur-Editoren scannen nicht mehr in ihrem Konstruktor
+     * (rekursiver Scan mit Reader je Datei auf dem Message-Thread). Nur
+     * Message-Thread.
+     */
+    static ImpulseLibrary& shared();
+
+    /** Anzahl aller `scan()`-Laeufe im Prozess (Diagnose/Test). */
+    static int totalScanCount() noexcept;
+
     /** Scannt beide Ordner neu; liefert die Anzahl der Eintraege. */
     int scan();
     void refresh() { scan(); }

@@ -316,6 +316,7 @@ void PresetManagerOverlay::selectRow (int row)
     else
         selected = juce::jlimit (0, count - 1, row);
 
+    ensureSelectionVisible();
     updateStatusText();
     repaint();
 }
@@ -331,6 +332,7 @@ void PresetManagerOverlay::syncFromManager()
     else if (selected >= count)
         selected = count - 1;
 
+    ensureSelectionVisible();
     updateStatusText();
     repaint();
 }
@@ -483,8 +485,48 @@ juce::Rectangle<int> PresetManagerOverlay::rowArea (int row) const
 {
     const auto list = listArea();
 
-    return { list.getX(), list.getY() + row * kRowHeight,
+    // N31: relativ zum Scroll-Versatz.
+    return { list.getX(), list.getY() + (row - firstVisible) * kRowHeight,
              list.getWidth(), kRowHeight };
+}
+
+int PresetManagerOverlay::visibleRowCapacity() const
+{
+    return juce::jmax (1, listArea().getHeight() / kRowHeight);
+}
+
+void PresetManagerOverlay::clampFirstVisible()
+{
+    const auto maxFirst = juce::jmax (0, managerRef.size() - visibleRowCapacity());
+
+    firstVisible = juce::jlimit (0, maxFirst, firstVisible);
+}
+
+void PresetManagerOverlay::ensureSelectionVisible()
+{
+    const auto capacity = visibleRowCapacity();
+
+    if (selected >= 0)
+    {
+        if (selected < firstVisible)
+            firstVisible = selected;
+        else if (selected >= firstVisible + capacity)
+            firstVisible = selected - capacity + 1;
+    }
+
+    clampFirstVisible();
+}
+
+bool PresetManagerOverlay::isRowVisible (int row) const
+{
+    return row >= firstVisible
+        && row < firstVisible + visibleRowCapacity()
+        && row < managerRef.size();
+}
+
+juce::Rectangle<int> PresetManagerOverlay::visibleRowBounds (int row) const
+{
+    return isRowVisible (row) ? rowArea (row) : juce::Rectangle<int>();
 }
 
 int PresetManagerOverlay::rowAt (juce::Point<int> position) const
@@ -494,9 +536,9 @@ int PresetManagerOverlay::rowAt (juce::Point<int> position) const
     if (! list.contains (position))
         return -1;
 
-    const int row = (position.y - list.getY()) / kRowHeight;
+    const int row = firstVisible + (position.y - list.getY()) / kRowHeight;
 
-    if (row < 0 || row >= managerRef.size())
+    if (row < 0 || row >= managerRef.size() || ! isRowVisible (row))
         return -1;
 
     return row;
@@ -525,7 +567,7 @@ void PresetManagerOverlay::paint (juce::Graphics& g)
 
     g.setFont (ui::theme::bodyFont());
 
-    for (int row = 0; row < (int) entries.size(); ++row)
+    for (int row = firstVisible; row < (int) entries.size(); ++row)
     {
         auto line = rowArea (row);
 
@@ -546,6 +588,22 @@ void PresetManagerOverlay::paint (juce::Graphics& g)
         g.drawText (entries[(size_t) row].name,
                     line.reduced (10, 0),
                     juce::Justification::centredLeft, true);
+    }
+
+    // N31: schlanker Rollbalken, wenn nicht alle Zeilen passen.
+    const auto capacity = visibleRowCapacity();
+
+    if ((int) entries.size() > capacity)
+    {
+        const auto total   = (float) entries.size();
+        const auto trackH  = (float) list.getHeight() - 4.0f;
+        const auto thumbH  = juce::jmax (12.0f, trackH * (float) capacity / total);
+        const auto thumbY  = (float) list.getY() + 2.0f
+                             + (trackH - thumbH) * (float) firstVisible
+                                   / (float) juce::jmax (1, (int) entries.size() - capacity);
+
+        g.setColour (ui::theme::grid.brighter (0.2f));
+        g.fillRoundedRectangle ((float) list.getRight() - 6.0f, thumbY, 3.0f, thumbH, 1.5f);
     }
 
     if (entries.empty())
@@ -583,6 +641,9 @@ void PresetManagerOverlay::resized()
 
     closeButton.setBounds (side.removeFromBottom (30));
     statusLabel.setBounds (side.removeFromBottom (juce::jmin (28, side.getHeight())));
+
+    // N31: nach einer Groessenaenderung Auswahl wieder ins Fenster holen.
+    ensureSelectionVisible();
 }
 
 bool PresetManagerOverlay::keyPressed (const juce::KeyPress& key)
@@ -624,6 +685,23 @@ void PresetManagerOverlay::mouseDown (const juce::MouseEvent& event)
 
     if (row >= 0)
         selectRow (row);
+}
+
+void PresetManagerOverlay::mouseWheelMove (const juce::MouseEvent& event,
+                                           const juce::MouseWheelDetails& wheel)
+{
+    if (! listArea().contains (event.getPosition()))
+        return;
+
+    // Drei Zeilen je Raste; ohne Rad-Delta passiert nichts.
+    const auto steps = juce::roundToInt (wheel.deltaY * 3.0f * (wheel.isReversed ? -1.0f : 1.0f));
+
+    if (steps == 0)
+        return;
+
+    firstVisible -= steps;
+    clampFirstVisible();
+    repaint();
 }
 
 void PresetManagerOverlay::mouseDoubleClick (const juce::MouseEvent& event)

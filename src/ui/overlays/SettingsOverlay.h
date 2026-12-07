@@ -39,7 +39,10 @@ public:
     juce::String sectionAt (int row) const;
     juce::String keyAt (int row) const;
 
-    /** Setzt eine Zeile auf einen Wert (schreibt in Prefs). */
+    /** Zeilenflaeche der Zeile `row` (Index wie `keyAt`), leer, wenn sie nicht sichtbar ist. */
+    juce::Rectangle<int> rowBoundsFor (int row) const;
+
+    /** Setzt eine Zeile auf einen Wert (schreibt in Prefs und speichert prefs.json). */
     void setRowValue (int row, const juce::var& value);
     juce::var rowValue (int row) const;
 

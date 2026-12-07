@@ -26,7 +26,7 @@ class ModuleStructureView : public juce::Component
 {
 public:
     ModuleStructureView (PluginProcessor& processor, int slotIndex);
-    ~ModuleStructureView() override = default;
+    ~ModuleStructureView() override;
 
     /** Vom Timer der Seite aufgerufen (ca. 15 Hz). */
     virtual void refresh() {}
@@ -56,6 +56,21 @@ protected:
     /** Setzt einen Parameter live (ohne Rebuild) und schreibt ihn in den Zustand. */
     void  setParamValue (const juce::String& id, float value);
 
+    // --- Undo-Geste und verzoegerter Writeback (N26/N36) ---------------------
+
+    /**
+     * Oeffnet (idempotent) den Undo-Schritt einer Geste. Wird beim ersten
+     * tatsaechlichen Aenderungsschritt gerufen, damit ein blosser Klick ohne
+     * Bewegung keinen leeren Schritt hinterlaesst. Eine Geste = ein Schritt.
+     */
+    void beginUndoGesture (const juce::String& name);
+    /** Schliesst den Undo-Schritt (nur, wenn er offen ist). */
+    void endUndoGesture();
+    /** Struktur wurde im Modul geaendert, der Ketten-Zustand hinkt hinterher. */
+    void markStructureDirty() noexcept { structureDirty = true; }
+    /** Schreibt die Modul-Zustaende in die Kette, falls etwas ansteht. */
+    void flushStructureWriteBack();
+
     /** Modulzeiger als `T*` (nullptr, wenn der Platz leer/falscher Typ ist). */
     template <typename T>
     T* moduleAs() const
@@ -65,6 +80,10 @@ protected:
 
     PluginProcessor& proc;
     int              moduleSlot = 0;
+
+private:
+    bool undoGestureOpen = false;
+    bool structureDirty  = false;
 };
 
 /**

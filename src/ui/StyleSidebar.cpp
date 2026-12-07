@@ -20,6 +20,37 @@ namespace
     constexpr int kAddHeight    = 24;
     constexpr int kRowHeight    = 26;
     constexpr int kGap          = 6;
+
+    /** N20: gemeinsame Zeilenaufteilung fuer paint() und resized(), damit beide
+        nie auseinanderlaufen. */
+    struct Regions
+    {
+        juce::Rectangle<int> header, randomize, chaosLabel, chaosArea, listHeader, rest;
+    };
+
+    Regions computeRegions (juce::Rectangle<int> local)
+    {
+        Regions r;
+        auto area = local.reduced (kPad, kPad - 2);
+
+        r.header = area.removeFromTop (kHeaderHeight);
+        area.removeFromTop (kGap);
+
+        r.randomize = area.removeFromTop (kRandomHeight);
+        area.removeFromTop (kGap + 2);
+
+        r.chaosLabel = area.removeFromTop (kGroupLabel);
+        area.removeFromTop (2);
+
+        r.chaosArea = area.removeFromTop (2 * kChaosHeight + 4);
+        area.removeFromTop (kGap + 2);
+
+        r.listHeader = area.removeFromTop (16);
+        area.removeFromTop (2);
+
+        r.rest = area;
+        return r;
+    }
 } // namespace
 
 // --- Listenmodell ----------------------------------------------------------
@@ -335,10 +366,10 @@ void StyleSidebar::paint (juce::Graphics& g)
     g.fillRect (juce::Rectangle<float> (bounds.getRight() - 1.0f, bounds.getY(), 1.0f,
                                         bounds.getHeight()));
 
-    auto area = getLocalBounds().reduced (kPad, kPad - 2);
+    const auto regions = computeRegions (getLocalBounds());
 
     // --- Kopfzeile: "STYLE" links, Roll-Zaehler rechts --------------------
-    auto header = area.removeFromTop (kHeaderHeight);
+    const auto header = regions.header;
 
     g.setFont (ui::theme::sectionFont());
     g.setColour (ui::theme::inkDim);
@@ -349,15 +380,13 @@ void StyleSidebar::paint (juce::Graphics& g)
     g.drawText ("ROLLS " + juce::String (rollCounter), header,
                 juce::Justification::centredRight, false);
 
-    area.removeFromTop (kGap);
-
     // --- CHAOS-Gruppenlabel (die Knoepfe selbst sind Kinder) --------------
-    area.removeFromTop (kRandomHeight + kGap + 2);
-    area.removeFromTop (kGroupLabel);
-    area.removeFromTop (2 * kChaosHeight + kGap + kGap);
+    g.setFont (ui::theme::microFont());
+    g.setColour (ui::theme::inkFaint);
+    g.drawText ("CHAOS", regions.chaosLabel, juce::Justification::centredLeft, false);
 
     // --- Listenkopf -------------------------------------------------------
-    auto listHeader = area.removeFromTop (16);
+    const auto listHeader = regions.listHeader;
 
     g.setFont (ui::theme::microFont());
     g.setColour (ui::theme::inkFaint);
@@ -369,24 +398,29 @@ void StyleSidebar::paint (juce::Graphics& g)
                                         1.0f));
 }
 
+juce::Rectangle<int> StyleSidebar::chaosLabelBounds() const
+{
+    return computeRegions (getLocalBounds()).chaosLabel;
+}
+
+juce::Rectangle<int> StyleSidebar::chaosButtonsBounds() const
+{
+    return computeRegions (getLocalBounds()).chaosArea;
+}
+
 void StyleSidebar::resized()
 {
-    auto area = getLocalBounds().reduced (kPad, kPad - 2);
+    const auto regions = computeRegions (getLocalBounds());
+    auto area = regions.rest;
 
-    area.removeFromTop (kHeaderHeight);
-    area.removeFromTop (kGap);
+    randomizeButton.setBounds (regions.randomize);
 
-    randomizeButton.setBounds (area.removeFromTop (kRandomHeight));
-    area.removeFromTop (kGap + 2);
+    auto chaos = regions.chaosArea;
 
-    // Gruppenlabel "CHAOS" wird gemalt; hier nur Platz reservieren.
-    area.removeFromTop (kGroupLabel);
-    area.removeFromTop (2);
-
-    const auto halfWidth = (area.getWidth() - 4) / 2;
-    const auto placeChaos = [&area, halfWidth] (juce::TextButton& left, juce::TextButton& right)
+    const auto halfWidth = (chaos.getWidth() - 4) / 2;
+    const auto placeChaos = [&chaos, halfWidth] (juce::TextButton& left, juce::TextButton& right)
     {
-        auto row = area.removeFromTop (kChaosHeight);
+        auto row = chaos.removeFromTop (kChaosHeight);
 
         left.setBounds (row.removeFromLeft (halfWidth));
         right.setBounds (row.removeFromRight (halfWidth));
@@ -396,12 +430,7 @@ void StyleSidebar::resized()
     area.removeFromTop (4);
     placeChaos (chaosChain, chaosModules);
 
-    area.removeFromTop (kGap + 2);
-
-    // Listenkopf + Liste + "+ ADD STYLE" unten.
-    area.removeFromTop (16);
-    area.removeFromTop (2);
-
+    // Liste + "+ ADD STYLE" unten (Listenkopf wird gemalt).
     addStyleButton.setBounds (area.removeFromBottom (kAddHeight));
     area.removeFromBottom (kGap);
 

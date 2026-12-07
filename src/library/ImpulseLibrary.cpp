@@ -3,6 +3,7 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 
 #include <algorithm>
+#include <atomic>
 #include <memory>
 #include <utility>
 
@@ -56,7 +57,26 @@ namespace
             }
         }
     }
+    std::atomic<int> scanCounter { 0 };
 } // namespace
+
+ImpulseLibrary& ImpulseLibrary::shared()
+{
+    // Function-local static: einmalige, thread-sichere Initialisierung.
+    static ImpulseLibrary instance = []
+    {
+        ImpulseLibrary library;
+        library.scan();
+        return library;
+    }();
+
+    return instance;
+}
+
+int ImpulseLibrary::totalScanCount() noexcept
+{
+    return scanCounter.load();
+}
 
 juce::File ImpulseLibrary::defaultDirectory()
 {
@@ -78,6 +98,7 @@ void ImpulseLibrary::setUserDirectory (const juce::File& directory)
 
 int ImpulseLibrary::scan()
 {
+    ++scanCounter;
     items.clear();
 
     if (userDir == juce::File {})

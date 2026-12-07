@@ -127,7 +127,7 @@ void KickShaperView::readPointsFromModule()
                       { return a.x < b.x; });
 }
 
-void KickShaperView::writePointsToModule()
+void KickShaperView::writePointsToModule (bool writeBackNow)
 {
     auto* module = moduleAs<KickShaperModule>();
 
@@ -135,10 +135,24 @@ void KickShaperView::writePointsToModule()
         return;
 
     module->setEnvelopePoints (points);
+    markStructureDirty();
 
     // Ohne den Writeback bliebe die Kurve nur im Modul und kaeme nicht in den
-    // Ketten-Zustand (und damit auch nicht ins Preset).
-    proc.writeBackModuleStates();
+    // Ketten-Zustand (und damit auch nicht ins Preset). N36: waehrend eines
+    // Drags erst bei mouseUp.
+    if (writeBackNow)
+        flushStructureWriteBack();
+}
+
+juce::Point<int> KickShaperView::pointCentre (int index) const
+{
+    if (index < 0 || index >= (int) points.size())
+        return {};
+
+    const auto area = envelopeArea (getLocalBounds().reduced (1));
+
+    return { juce::roundToInt (xForPosition (points[(size_t) index].x, area)),
+             juce::roundToInt (yForValue (points[(size_t) index].y, area)) };
 }
 
 void KickShaperView::refresh()
@@ -314,7 +328,7 @@ void KickShaperView::dragPointTo (int index, juce::Point<int> position)
     point.y = juce::jlimit (0.0, 1.0, valueForY ((float) position.y, area));
     point.t = juce::jlimit (0, KickShaperModule::kNumSegmentTypes - 1, point.t);
 
-    writePointsToModule();
+    writePointsToModule (false);
     repaint();
 }
 
@@ -339,7 +353,11 @@ void KickShaperView::mouseDown (const juce::MouseEvent& event)
         auto& point = points[(size_t) index];
         point.t = (point.t + 1) % KickShaperModule::kNumSegmentTypes;
         draggedPoint = -1;
-        writePointsToModule();
+
+        // N26: jede Strukturaktion ist ein Undo-Schritt.
+        proc.beginStateEdit ("Shaper: Segmenttyp");
+        writePointsToModule (true);
+        proc.endStateEdit();
         repaint();
         return;
     }
@@ -351,15 +369,19 @@ void KickShaperView::mouseDown (const juce::MouseEvent& event)
         {
             points.erase (points.begin() + index);
             draggedPoint = -1;
-            writePointsToModule();
+
+            proc.beginStateEdit ("Shaper: Punkt loeschen");
+            writePointsToModule (true);
+            proc.endStateEdit();
             repaint();
         }
 
         return;
     }
 
-    draggedPoint = index;
-    dragPointTo (index, event.getPosition());
+    // N25: Griff-Offset merken; Druecken allein verschiebt den Punkt nicht.
+    draggedPoint   = index;
+    dragGrabOffset = pointCentre (index) - event.getPosition();
 }
 
 void KickShaperView::mouseDrag (const juce::MouseEvent& event)
@@ -370,12 +392,20 @@ void KickShaperView::mouseDrag (const juce::MouseEvent& event)
     if (moduleAs<KickShaperModule>() == nullptr)
         return;
 
-    dragPointTo (draggedPoint, event.getPosition());
+    // N26: Undo-Schritt erst beim ersten echten Aenderungsschritt oeffnen.
+    beginUndoGesture ("Shaper: Punkt ziehen");
+
+    dragPointTo (draggedPoint, event.getPosition() + dragGrabOffset);
 }
 
 void KickShaperView::mouseUp (const juce::MouseEvent&)
 {
-    draggedPoint = -1;
+    draggedPoint   = -1;
+    dragGrabOffset = {};
+
+    // N36: ein Writeback je Geste.
+    flushStructureWriteBack();
+    endUndoGesture();
 }
 
 void KickShaperView::mouseDoubleClick (const juce::MouseEvent& event)
@@ -412,7 +442,10 @@ void KickShaperView::mouseDoubleClick (const juce::MouseEvent& event)
         points.resize ((size_t) KickShaperModule::maxPoints);
 
     draggedPoint = -1;
-    writePointsToModule();
+
+    proc.beginStateEdit ("Shaper: Punkt anlegen");
+    writePointsToModule (true);
+    proc.endStateEdit();
     repaint();
 }
 

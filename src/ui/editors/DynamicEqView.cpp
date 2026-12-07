@@ -114,8 +114,29 @@ void DynamicEqView::refresh()
         repaint();
 }
 
+juce::Point<int> DynamicEqView::bandCentre (int band) const
+{
+    if (band < 0 || band >= numBands)
+        return {};
+
+    const auto graph = graphArea (getLocalBounds().reduced (1));
+
+    return { juce::roundToInt (xForFrequency (bands[band].freqHz, graph)),
+             juce::roundToInt (yForGain (bands[band].gainDb, graph)) };
+}
+
+juce::Rectangle<int> DynamicEqView::graphBounds() const
+{
+    return graphArea (getLocalBounds().reduced (1));
+}
+
 void DynamicEqView::paintContent (juce::Graphics& g, juce::Rectangle<int> contentArea)
 {
+    // N27: Nach einem Kettenaustausch durch den Host kann der Platz leer oder
+    // ein anderer Typ sein; dann keine Kurven mit 0-Werten malen.
+    if (moduleAs<DynamicEqModule>() == nullptr)
+        return;
+
     paintTitle (g, contentArea, "DYNAMIC EQ - Knoten ziehen, Rad = Q, Rechtsklick = Typ");
 
     const auto graph = graphArea (contentArea);
@@ -254,6 +275,9 @@ int DynamicEqView::bandAt (juce::Point<int> position) const
 
 void DynamicEqView::mouseDown (const juce::MouseEvent& event)
 {
+    if (moduleAs<DynamicEqModule>() == nullptr)
+        return;
+
     const auto graph = graphArea (getLocalBounds().reduced (1));
     const auto band  = bandAt (event.getPosition());
 
@@ -271,36 +295,48 @@ void DynamicEqView::mouseDown (const juce::MouseEvent& event)
             return;
         }
 
-        dragMode = Drag::band;
-        dragBand = band;
-        mouseDrag (event);
+        // N25: Griff-Offset merken; der Knoten springt nicht unter den Cursor
+        // und das Druecken allein verschiebt nichts.
+        dragMode       = Drag::band;
+        dragBand       = band;
+        dragGrabOffset = bandCentre (band) - event.getPosition();
         return;
     }
 
-    if (std::abs ((float) event.getPosition().x - xForFrequency (highPassHz, graph))
-        <= (float) kHandleTolerance)
+    // N28: HP/LP-Kanten nur im Plot (plus kleiner Rand), nicht ueber Titel
+    // oder Footer.
+    if (! graph.expanded (0, 12).contains (event.getPosition()))
+        return;
+
+    const auto highPassX = xForFrequency (highPassHz, graph);
+    const auto lowPassX  = xForFrequency (lowPassHz, graph);
+
+    if (std::abs ((float) event.getPosition().x - highPassX) <= (float) kHandleTolerance)
     {
-        dragMode = Drag::highPass;
-        mouseDrag (event);
+        dragMode       = Drag::highPass;
+        dragGrabOffset = { juce::roundToInt (highPassX) - event.getPosition().x, 0 };
         return;
     }
 
-    if (std::abs ((float) event.getPosition().x - xForFrequency (lowPassHz, graph))
-        <= (float) kHandleTolerance)
+    if (std::abs ((float) event.getPosition().x - lowPassX) <= (float) kHandleTolerance)
     {
-        dragMode = Drag::lowPass;
-        mouseDrag (event);
+        dragMode       = Drag::lowPass;
+        dragGrabOffset = { juce::roundToInt (lowPassX) - event.getPosition().x, 0 };
     }
 }
 
 void DynamicEqView::mouseDrag (const juce::MouseEvent& event)
 {
-    const auto graph = graphArea (getLocalBounds().reduced (1));
+    if (moduleAs<DynamicEqModule>() == nullptr)
+        return;
+
+    const auto graph  = graphArea (getLocalBounds().reduced (1));
+    const auto target = event.getPosition() + dragGrabOffset;
 
     if (dragMode == Drag::band && dragBand >= 0)
     {
-        const auto hz   = frequencyForX ((float) event.getPosition().x, graph);
-        const auto gain = gainForY ((float) event.getPosition().y, graph);
+        const auto hz   = frequencyForX ((float) target.x, graph);
+        const auto gain = gainForY ((float) target.y, graph);
 
         setParamValue (paramId (dragBand, "freq"), (float) hz);
         setParamValue (paramId (dragBand, "gain"), (float) gain);
@@ -311,14 +347,14 @@ void DynamicEqView::mouseDrag (const juce::MouseEvent& event)
     }
     else if (dragMode == Drag::highPass)
     {
-        const auto hz = juce::jlimit (10.0, juce::jmax (11.0, lowPassHz * 0.95), frequencyForX ((float) event.getPosition().x, graph));
+        const auto hz = juce::jlimit (10.0, juce::jmax (11.0, lowPassHz * 0.95), frequencyForX ((float) target.x, graph));
         setParamValue ("hpFreq", (float) hz);
         highPassHz = hz;
         repaint();
     }
     else if (dragMode == Drag::lowPass)
     {
-        const auto hz = juce::jlimit (juce::jmin (19999.0, highPassHz * 1.05), 20000.0, frequencyForX ((float) event.getPosition().x, graph));
+        const auto hz = juce::jlimit (juce::jmin (19999.0, highPassHz * 1.05), 20000.0, frequencyForX ((float) target.x, graph));
         setParamValue ("lpFreq", (float) hz);
         lowPassHz = hz;
         repaint();
@@ -329,6 +365,7 @@ void DynamicEqView::mouseUp (const juce::MouseEvent&)
 {
     dragMode = Drag::none;
     dragBand = -1;
+    dragGrabOffset = {};
 }
 
 void DynamicEqView::mouseMove (const juce::MouseEvent& event)

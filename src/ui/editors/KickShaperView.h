@@ -46,6 +46,10 @@ public:
     int  preferredHeight() const override { return 200; }
     void refresh() override;
 
+    /** Anzahl der Knoten bzw. Mittelpunkt eines Knotens in Komponentenkoordinaten (Diagnose/Test). */
+    int              pointCount() const noexcept { return (int) points.size(); }
+    juce::Point<int> pointCentre (int index) const;
+
     void paintContent (juce::Graphics& g, juce::Rectangle<int> contentArea) override;
 
     void mouseDown (const juce::MouseEvent& event) override;
@@ -68,13 +72,16 @@ private:
 
     /** Laedt die Zustandsreihenfolge und sortiert sie stabil nach `x`. */
     void readPointsFromModule();
-    /** Schreibt die lokale Kopie ins Modul und danach in den Zustand. */
-    void writePointsToModule();
+    /** Schreibt die lokale Kopie ins Modul; `writeBackNow` false = Zustand erst bei mouseUp (N36). */
+    void writePointsToModule (bool writeBackNow);
     /** Setzt den Punkt `index` auf die Mausposition (geklemmt, ohne Umsortieren). */
     void dragPointTo (int index, juce::Point<int> position);
 
     std::vector<KickShaperModule::Pt> points;
     int draggedPoint = -1;
+
+    /** N25: Abstand Knotenmitte - Mausposition beim Greifen (Pixel). */
+    juce::Point<int> dragGrabOffset;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (KickShaperView)
 };

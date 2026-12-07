@@ -32,12 +32,18 @@ ConvolverView::ConvolverView (PluginProcessor& processor, int slotIndex)
 
     irButton.setColour (juce::TextButton::buttonColourId, ui::theme::panelAlt);
     irButton.setColour (juce::TextButton::textColourOffId, ui::theme::text);
-    irButton.onClick = [this] { chooseImpulseResponse(); };
+    // Nutzeraktion: neue Dateien im IR-Ordner sichtbar machen (N34: weder im
+    // Konstruktor noch im Paint-/Timer-Pfad).
+    irButton.onClick = [this]
+    {
+        impulseLibrary.scan();
+        refresh();
+        chooseImpulseResponse();
+    };
     addAndMakeVisible (irButton);
 
-    // IR-Browser: nur der User-Ordner, kein Factory-Ordner vorgegeben.
-    impulseLibrary.scan();
-
+    // IR-Browser: N34 - die Bibliothek ist prozessweit gecacht (einmal
+    // gescannt); der Konstruktor scannt nicht mehr bei jedem Kartenumbau.
     irListModel = std::make_unique<IrListModel> (*this);
     irList.setModel (irListModel.get());
     irList.setRowHeight (18);
@@ -102,10 +108,14 @@ void ConvolverView::applyImpulseEntry (int row)
 
     if (auto* convolver = moduleAs<ConvolverModule>())
     {
+        // N26: IR-Wechsel ist ein Undo-Schritt.
+        proc.beginStateEdit ("Convolver: IR laden");
         convolver->setImpulsePath (entry.file.getFullPathName());
 
         // Wie beim Datei-Dialog: erst ins Modul, dann in den Ketten-Zustand.
-        proc.writeBackModuleStates();
+        markStructureDirty();
+        flushStructureWriteBack();
+        proc.endStateEdit();
     }
 
     refresh();
@@ -178,11 +188,14 @@ void ConvolverView::chooseImpulseResponse()
 
         if (auto* convolver = self.moduleAs<ConvolverModule>())
         {
+            self.proc.beginStateEdit ("Convolver: IR laden");
             convolver->setImpulsePath (file.getFullPathName());
 
             // IR-Pfad liegt als `ir`-Property im Modulzustand; der Writeback
             // zieht ihn in den Ketten-Zustand (und damit ins Preset).
-            self.proc.writeBackModuleStates();
+            self.markStructureDirty();
+            self.flushStructureWriteBack();
+            self.proc.endStateEdit();
         }
 
         self.refresh();
@@ -235,7 +248,7 @@ void ConvolverView::readCurvesFromModule()
              + (fileName.isNotEmpty() ? "  - " + fileName : juce::String());
 }
 
-void ConvolverView::writeCurvesToModule()
+void ConvolverView::writeCurvesToModule (bool writeBackNow)
 {
     auto* convolver = moduleAs<ConvolverModule>();
 
@@ -246,7 +259,12 @@ void ConvolverView::writeCurvesToModule()
     convolver->setDecayCurve (decayCurve.data(), numPoints);
 
     // Ohne den Writeback ginge die Kurve beim naechsten setChain() verloren.
-    proc.writeBackModuleStates();
+    // N36: waehrend des Ziehens klingt das Modul live, der Ketten-Zustand folgt
+    // erst bei mouseUp.
+    markStructureDirty();
+
+    if (writeBackNow)
+        flushStructureWriteBack();
 }
 
 void ConvolverView::refresh()
@@ -425,7 +443,10 @@ void ConvolverView::mouseDrag (const juce::MouseEvent& event)
         decayCurve[(size_t) activePoint] = juce::jlimit ((float) kDecayMin, (float) kDecayMax, value);
     }
 
-    writeCurvesToModule();
+    // N26: Undo-Schritt erst beim ersten echten Aenderungsschritt oeffnen.
+    beginUndoGesture ("Convolver: Kurve");
+
+    writeCurvesToModule (false);
     repaint();
 }
 
@@ -433,6 +454,10 @@ void ConvolverView::mouseUp (const juce::MouseEvent&)
 {
     activeCurve = Curve::none;
     activePoint = -1;
+
+    // N36: ein Writeback je Geste.
+    flushStructureWriteBack();
+    endUndoGesture();
 }
 
 } // namespace bfka

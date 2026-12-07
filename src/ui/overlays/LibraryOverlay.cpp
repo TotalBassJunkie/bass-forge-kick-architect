@@ -77,14 +77,7 @@ public:
 
     void listBoxItemDoubleClicked (int row, const juce::MouseEvent&) override
     {
-        if (juce::isPositiveAndBelow (row, (int) owner.visible.size()))
-        {
-            owner.selected = row;
-            owner.list.repaint();
-
-            if (owner.onItemActivated)
-                owner.onItemActivated (owner.visible[(size_t) row].payload);
-        }
+        owner.activateItem (row);
     }
 
 private:
@@ -466,8 +459,30 @@ void LibraryOverlay::paintRow (int rowNumber, juce::Graphics& g, int width, int 
 // Eingaben
 // ---------------------------------------------------------------------------
 
+void LibraryOverlay::activateItem (int visibleIndex)
+{
+    if (! juce::isPositiveAndBelow (visibleIndex, (int) visible.size()))
+        return;
+
+    selected = visibleIndex;
+    list.repaint();
+
+    if (onItemActivated)
+    {
+        // Kopie: der Empfaenger darf das Overlay (und damit `visible`) abbauen.
+        const auto payload = visible[(size_t) visibleIndex].payload;
+        onItemActivated (payload);
+    }
+}
+
 bool LibraryOverlay::keyPressed (const juce::KeyPress& key)
 {
+    if (key == juce::KeyPress::returnKey)
+    {
+        activateItem (selected);
+        return true;
+    }
+
     if (key.getKeyCode() == juce::KeyPress::escapeKey)
     {
         if (onCloseRequested)

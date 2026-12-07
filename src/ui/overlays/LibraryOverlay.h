@@ -52,6 +52,13 @@ public:
     /** Vorschau-Text (Untertitel) des gewaehlten Eintrags. */
     juce::String previewText() const;
 
+    /**
+     * Waehlt den sichtbaren Eintrag und meldet seinen `payload` ueber
+     * `onItemActivated` (Doppelklick oder Enter). Ausserhalb des Bereichs
+     * passiert nichts.
+     */
+    void activateItem (int visibleIndex);
+
     void toggleFavourite (int visibleIndex);
     bool isFavourite (int visibleIndex) const;
 

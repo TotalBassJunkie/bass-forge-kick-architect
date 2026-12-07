@@ -104,3 +104,70 @@ TEST_CASE ("Overlay: rendert ohne Absturz", "[ui][overlay]")
 
     REQUIRE (h.depth() == 1);
 }
+
+namespace
+{
+    /** Overlay mit zwei fokussierbaren Kindern (N33). */
+    struct FocusableOverlay : juce::Component
+    {
+        FocusableOverlay()
+        {
+            first.setWantsKeyboardFocus (true);
+            second.setWantsKeyboardFocus (true);
+            addAndMakeVisible (first);
+            addAndMakeVisible (second);
+        }
+
+        void resized() override
+        {
+            first.setBounds (10, 10, 80, 24);
+            second.setBounds (10, 50, 80, 24);
+        }
+
+        juce::TextButton first { "A" }, second { "B" };
+    };
+} // namespace
+
+TEST_CASE ("Overlay: Fokus-Falle holt Fokus aus der Seite dahinter zurueck (N33)",
+           "[ui][overlay][n33]")
+{
+    JuceGuiScope gui;
+
+    // Gemeinsames Fenster: Seite (mit Button) und Overlay-Host als Geschwister.
+    juce::Component window;
+    window.setSize (600, 400);
+
+    juce::TextButton pageButton { "DEMO" };
+    pageButton.setWantsKeyboardFocus (true);
+    window.addAndMakeVisible (pageButton);
+
+    OverlayHost h;
+    window.addChildComponent (h);
+    h.setBounds (0, 0, 600, 400);
+
+    SECTION ("ohne offenes Overlay greift die Falle nicht")
+    {
+        CHECK_FALSE (h.reclaimFocusIfOutside (&pageButton));
+    }
+
+    auto overlay = std::make_unique<FocusableOverlay>();
+    auto* raw = overlay.get();
+    h.push (std::move (overlay));
+
+    // Fokus auf der Seite dahinter wird zurueckgeholt, Fokus im Overlay nicht.
+    CHECK (h.reclaimFocusIfOutside (&pageButton));
+    CHECK_FALSE (h.reclaimFocusIfOutside (&raw->first));
+    CHECK_FALSE (h.reclaimFocusIfOutside (&h));
+
+    // Fokus ausserhalb unserer Komponenten (nullptr) bleibt unberuehrt.
+    CHECK_FALSE (h.reclaimFocusIfOutside (nullptr));
+
+    // Tab wird vom Host geschluckt (rotiert im Overlay), auch rueckwaerts.
+    CHECK (h.keyPressed (juce::KeyPress (juce::KeyPress::tabKey)));
+    CHECK (h.keyPressed (juce::KeyPress (juce::KeyPress::tabKey, juce::ModifierKeys::shiftModifier, 0)));
+
+    // Nach dem Schliessen ist die Falle wieder aus.
+    h.pop();
+    CHECK_FALSE (h.reclaimFocusIfOutside (&pageButton));
+    CHECK_FALSE (h.keyPressed (juce::KeyPress (juce::KeyPress::tabKey)));
+}

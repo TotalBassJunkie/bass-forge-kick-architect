@@ -286,3 +286,49 @@ TEST_CASE ("Preset-Overlay: rendert und Escape", "[ui][manager]")
     o.onCloseRequested();
     CHECK (closed == 2);
 }
+
+TEST_CASE ("Preset-Overlay: lange Liste scrollt, letzte Zeile erreichbar (N31)", "[ui][manager][n31]")
+{
+    JuceGuiScope guiScope;
+
+    TempDirectory temp;
+    const auto folder = makePresetFolder (temp);
+
+    // 40 Presets: weit mehr, als in die Liste passen.
+    for (int i = 0; i < 40; ++i)
+        folder.getChildFile ("P" + juce::String (i).paddedLeft ('0', 2) + ".bfkapreset")
+              .replaceWithText ("x");
+
+    PresetManager m (folder);
+    PresetManagerOverlay o (m);
+    o.setSize (760, 420);
+
+    REQUIRE (o.rowCount() >= 40);
+    CHECK (o.firstVisibleRow() == 0);
+    CHECK_FALSE (o.isRowVisible (39));
+
+    const auto last = o.rowCount() - 1;
+
+    o.selectRow (last);
+    CHECK (o.selectedRow() == last);
+    CHECK (o.isRowVisible (last));
+    CHECK (o.firstVisibleRow() > 0);
+    CHECK_FALSE (o.visibleRowBounds (last).isEmpty());
+
+    // Zurueck nach oben: die erste Zeile ist wieder sichtbar.
+    o.selectRow (0);
+    CHECK (o.firstVisibleRow() == 0);
+    CHECK (o.isRowVisible (0));
+
+    // Pfeiltasten wandern durch die ganze Liste (Auswahl bleibt sichtbar).
+    for (int i = 0; i < 30; ++i)
+        o.keyPressed (juce::KeyPress (juce::KeyPress::downKey));
+
+    CHECK (o.selectedRow() == 30);
+    CHECK (o.isRowVisible (30));
+
+    // Rendern ohne Absturz.
+    juce::Image image (juce::Image::ARGB, 760, 420, true);
+    juce::Graphics g (image);
+    o.paint (g);
+}

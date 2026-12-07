@@ -64,6 +64,9 @@ public:
 
     /** Zaehler fuer Tests: ausgefuehrte Refresh-Ticks bzw. ausgeloeste Loop-Kicks. */
     int refreshTickCount() const noexcept { return refreshTicks; }
+
+    /** Anzahl der aktuell gebauten Modulkarten (Diagnose/Test, N27). */
+    int cardCount() const noexcept { return (int) cards.size(); }
     int loopTriggerCount() const noexcept { return loopTriggers; }
 
 private:

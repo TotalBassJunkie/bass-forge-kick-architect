@@ -59,6 +59,7 @@ private:
  * in `processBlock` bzw. `prepareToPlay` ein.
  */
 class PluginProcessor final : public juce::AudioProcessor,
+                              public juce::ChangeBroadcaster,
                               private juce::AudioProcessorValueTreeState::Listener,
                               private juce::AsyncUpdater
 {
@@ -107,7 +108,14 @@ public:
     /** Baut den vollstaendigen Zustand (Parameter + Slots + FX) fuer Export/Test. */
     KickState captureState() const;
 
-    /** Uebernimmt einen Zustand (Parameter + Slots + FX). */
+    /**
+     * Uebernimmt einen Zustand (Parameter + Slots + FX).
+     *
+     * N27: Auf dem Message-Thread meldet der Prozessor danach per
+     * `sendChangeMessage()` (ChangeBroadcaster), dass Kette/Parameter
+     * ausgetauscht wurden (Host-Recall, Preset, Undo); der Editor liest dann
+     * seine Seiten neu.
+     */
     void applyState (const KickState& state);
 
     // --- Undo/Redo (B-15) --------------------------------------------------
@@ -187,6 +195,9 @@ public:
      * Engine-Rebuild.
      */
     void writeBackModuleStates();
+
+    /** Anzahl der `writeBackModuleStates()`-Laeufe seit Start (Diagnose/Test, N36). */
+    int moduleWriteBackCount() const noexcept { return writeBackCounter.load(); }
 
     /** Anzeigedaten (pre/post) eines Kettenplatzes fuer die Karten-Wellenform. */
     const ModuleDisplay& getModuleDisplay (int slot) const { return fxChain.displayFor (slot); }
@@ -412,6 +423,8 @@ private:
 
     /** Schutz gegen Rueckkopplung beim Zurueckschreiben in den APVTS. */
     std::atomic<bool> proxySyncInProgress { false };
+
+    std::atomic<int> writeBackCounter { 0 };
 
     /**
      * Baut `currentChain` aus `extraState` und schiebt sie in die Engine;

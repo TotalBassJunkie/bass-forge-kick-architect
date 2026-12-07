@@ -69,7 +69,25 @@ void SettingsOverlay::setRowValue (int row, const juce::var& value)
         return;
 
     prefs.set (rows[(size_t) row].key, value);
+
+    // N30: Ohne Speichern ueberlebt kein Schalter die Sitzung.
+    prefs.save();
+
     repaint();
+}
+
+juce::Rectangle<int> SettingsOverlay::rowBoundsFor (int row) const
+{
+    if (row < 0 || row >= (int) rows.size())
+        return {};
+
+    const auto visible = visibleRowIndices();
+
+    for (size_t i = 0; i < visible.size() && i < rowBounds.size(); ++i)
+        if (visible[i] == row)
+            return rowBounds[i];
+
+    return {};
 }
 
 juce::var SettingsOverlay::rowValue (int row) const
@@ -231,6 +249,22 @@ void SettingsOverlay::mouseDown (const juce::MouseEvent& event)
             setActiveSection (names[i]);
             return;
         }
+    }
+
+    // N30: Ein Klick auf eine bool-Zeile schaltet sie um und speichert.
+    const auto visible = visibleRowIndices();
+
+    for (size_t i = 0; i < visible.size() && i < rowBounds.size(); ++i)
+    {
+        if (! rowBounds[i].contains (position))
+            continue;
+
+        const auto rowIndex = visible[i];
+
+        if (rows[(size_t) rowIndex].type == "bool")
+            setRowValue (rowIndex, ! (bool) rowValue (rowIndex));
+
+        return;
     }
 }
 

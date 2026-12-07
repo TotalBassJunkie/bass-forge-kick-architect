@@ -101,3 +101,41 @@ TEST_CASE ("Sidebar: Modell fuellt die Liste", "[ui][sidebar]")
         SUCCEED ("Parser akzeptiert das Minimal-JSON nicht - Fall uebersprungen");
     }
 }
+
+TEST_CASE ("Sidebar: CHAOS-Label wird gemalt und Layout driftet nicht (N20)", "[ui][sidebar][n20]")
+{
+    JuceGuiScope gui;
+
+    StyleSidebar s;
+    s.setSize (210, 600);
+    s.setVisible (true);
+
+    const auto label   = s.chaosLabelBounds();
+    const auto buttons = s.chaosButtonsBounds();
+
+    REQUIRE_FALSE (label.isEmpty());
+    // Label liegt direkt ueber den Knoepfen (2 px Luft), keine Drift.
+    REQUIRE (buttons.getY() - label.getBottom() == 2);
+
+    juce::Image image (juce::Image::ARGB, 210, 600, true);
+
+    {
+        juce::Graphics g (image);
+        s.paintEntireComponent (g, true);
+    }
+
+    // Hintergrundfarbe aus einer leeren Ecke der Leiste.
+    const auto background = image.getPixelAt (label.getX(), label.getY() - 1);
+
+    bool painted = false;
+
+    for (int y = label.getY(); y < label.getBottom() && ! painted; ++y)
+        for (int x = label.getX(); x < label.getRight(); ++x)
+            if (image.getPixelAt (x, y) != background)
+            {
+                painted = true;
+                break;
+            }
+
+    REQUIRE (painted);
+}

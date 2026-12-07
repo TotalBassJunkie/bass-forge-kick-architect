@@ -276,11 +276,20 @@ void MidSideEqView::readBandsFromModule()
         if (! child.getType().toString().equalsIgnoreCase ("Band"))
             continue;
 
+        // N24: Frequenz, Q und Gain roh uebernehmen. Das Modul erlaubt mehr
+        // (+-32 dB, ab 10 Hz) als der Plot zeigt; ein Klemmen im Cache wuerde
+        // beim naechsten Schreiben fremde Werte (Preset) dauerhaft verstuemmeln.
+        // Die Anzeige klemmt lokal (xForFrequency/yForGain/mouseDrag).
+        const auto finiteOr = [] (double value, double fallback)
+        {
+            return std::isfinite (value) ? value : fallback;
+        };
+
         Node node;
         node.kind = juce::jlimit (0, kNumKinds - 1, readIntProperty (child, "kind", 0));
-        node.freq = juce::jlimit (kMinHz, kMaxHz, readDoubleProperty (child, "f", 1000.0));
-        node.q    = juce::jlimit (kMinQ, kMaxQ, readDoubleProperty (child, "q", kDefaultQ));
-        node.gain = juce::jlimit (kMinDb, kMaxDb, readDoubleProperty (child, "g", 0.0));
+        node.freq = finiteOr (readDoubleProperty (child, "f", 1000.0), 1000.0);
+        node.q    = finiteOr (readDoubleProperty (child, "q", kDefaultQ), kDefaultQ);
+        node.gain = finiteOr (readDoubleProperty (child, "g", 0.0), 0.0);
         node.dyn  = juce::jlimit (0.0, 100.0, readDoubleProperty (child, "dyn", 0.0));
         node.ch   = juce::jlimit (0, 1, readIntProperty (child, "ch", 0));
 
@@ -288,7 +297,7 @@ void MidSideEqView::readBandsFromModule()
     }
 }
 
-void MidSideEqView::writeBandsToModule()
+void MidSideEqView::writeBandsToModule (bool writeBackNow)
 {
     auto* module = moduleAs<MidSideEqModule>();
 
@@ -311,10 +320,14 @@ void MidSideEqView::writeBandsToModule()
         tree.appendChild (band, nullptr);
     }
 
+    // Das Modul klingt sofort (live) ...
     module->setState (tree);
+    markStructureDirty();
 
-    // Erst der Writeback bringt die Baender in den Ketten-Zustand (Preset/Snapshot).
-    proc.writeBackModuleStates();
+    // ... den Ketten-Zustand (Preset/Snapshot) bekommt erst der Writeback. N36:
+    // waehrend eines Drags erst bei mouseUp, sonst O(n) pro Mausbewegung.
+    if (writeBackNow)
+        flushStructureWriteBack();
 
     repaint();
 }
@@ -324,13 +337,36 @@ void MidSideEqView::removeNode (int index)
     if (index < 0 || index >= (int) nodes.size())
         return;
 
+    endGesture();
+
+    // N26: Loeschen ist ein eigener, rueckgaengig machbarer Schritt.
+    proc.beginStateEdit ("Mid/Side-EQ: Band loeschen");
+
     nodes.erase (nodes.begin() + index);
 
     activeNode = -1;
     dragging   = false;
     dragNode   = -1;
 
-    writeBandsToModule();
+    writeBandsToModule (true);
+    proc.endStateEdit();
+}
+
+void MidSideEqView::endGesture()
+{
+    flushStructureWriteBack();
+    endUndoGesture();
+}
+
+juce::Point<int> MidSideEqView::nodeCentre (int index) const
+{
+    if (index < 0 || index >= (int) nodes.size())
+        return {};
+
+    const auto graph = graphArea (getLocalBounds().reduced (1));
+
+    return { juce::roundToInt (xForFrequency (nodes[(size_t) index].freq, graph)),
+             juce::roundToInt (yForGain (nodes[(size_t) index].gain, graph)) };
 }
 
 void MidSideEqView::refreshControls()
@@ -528,7 +564,10 @@ void MidSideEqView::mouseDown (const juce::MouseEvent& event)
     {
         auto& node = nodes[(size_t) index];
         node.kind = (node.kind + 1) % kNumKinds;
-        writeBandsToModule();
+
+        proc.beginStateEdit ("Mid/Side-EQ: Bandtyp");
+        writeBandsToModule (true);
+        proc.endStateEdit();
         return;
     }
 
@@ -539,8 +578,12 @@ void MidSideEqView::mouseDown (const juce::MouseEvent& event)
         return;
     }
 
-    dragging = true;
-    dragNode = index;
+    // N25: Griff-Offset merken, damit der Knoten nicht unter den Cursor springt.
+    const auto centre = nodeCentre (index);
+
+    dragGrabOffset = centre - event.getPosition();
+    dragging       = true;
+    dragNode       = index;
 }
 
 void MidSideEqView::mouseDrag (const juce::MouseEvent& event)
@@ -555,16 +598,25 @@ void MidSideEqView::mouseDrag (const juce::MouseEvent& event)
 
     auto& node = nodes[(size_t) dragNode];
 
-    node.freq = juce::jlimit (kMinHz, kMaxHz, frequencyForX ((float) event.getPosition().x, graph));
-    node.gain = juce::jlimit (kMinDb, kMaxDb, gainForY ((float) event.getPosition().y, graph));
+    // N26: erst beim ersten echten Aenderungsschritt oeffnet sich der Undo-Schritt.
+    beginUndoGesture ("Mid/Side-EQ: Band ziehen");
 
-    writeBandsToModule();
+    const auto target = event.getPosition() + dragGrabOffset;
+
+    node.freq = juce::jlimit (kMinHz, kMaxHz, frequencyForX ((float) target.x, graph));
+    node.gain = juce::jlimit (kMinDb, kMaxDb, gainForY ((float) target.y, graph));
+
+    writeBandsToModule (false);
 }
 
 void MidSideEqView::mouseUp (const juce::MouseEvent&)
 {
     dragging = false;
     dragNode = -1;
+    dragGrabOffset = {};
+
+    // N36: ein Writeback je Geste.
+    endGesture();
 }
 
 void MidSideEqView::mouseDoubleClick (const juce::MouseEvent& event)
@@ -572,6 +624,7 @@ void MidSideEqView::mouseDoubleClick (const juce::MouseEvent& event)
     // Ein Doppelklick darf kein Ziehen offen lassen.
     dragging = false;
     dragNode = -1;
+    endGesture();
 
     // Rechts-Doppelklick ist kein Loeschen (Rechtsklick schaltet den Bandtyp).
     if (! hasModule() || event.mods.isRightButtonDown())
@@ -600,10 +653,13 @@ void MidSideEqView::mouseDoubleClick (const juce::MouseEvent& event)
     node.dyn  = 0.0;
     node.ch   = (float) event.getPosition().y < (float) graph.getCentreY() ? 1 : 0;
 
+    proc.beginStateEdit ("Mid/Side-EQ: Band anlegen");
+
     nodes.push_back (node);
     activeNode = (int) nodes.size() - 1;
 
-    writeBandsToModule();
+    writeBandsToModule (true);
+    proc.endStateEdit();
 }
 
 void MidSideEqView::mouseMove (const juce::MouseEvent& event)
@@ -635,7 +691,9 @@ void MidSideEqView::mouseWheelMove (const juce::MouseEvent& event,
 
     activeNode = index;
 
-    writeBandsToModule();
+    proc.beginStateEdit ("Mid/Side-EQ: Q");
+    writeBandsToModule (true);
+    proc.endStateEdit();
 }
 
 } // namespace bfka

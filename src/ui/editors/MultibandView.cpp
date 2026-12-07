@@ -87,6 +87,10 @@ void MultibandView::refresh()
 
 void MultibandView::paintContent (juce::Graphics& g, juce::Rectangle<int> contentArea)
 {
+    // N27: nach einem Kettenaustausch durch den Host leer oder anderer Typ.
+    if (moduleAs<MultibandModule>() == nullptr)
+        return;
+
     paintTitle (g, contentArea, "CROSSOVER - x1 / x2 ziehen");
 
     const auto graph = graphArea (contentArea);
@@ -197,6 +201,12 @@ MultibandView::Handle MultibandView::handleAt (juce::Point<int> position) const
 
 void MultibandView::mouseDown (const juce::MouseEvent& event)
 {
+    if (moduleAs<MultibandModule>() == nullptr)
+    {
+        activeHandle = Handle::none;
+        return;
+    }
+
     activeHandle = handleAt (event.getPosition());
 }
 

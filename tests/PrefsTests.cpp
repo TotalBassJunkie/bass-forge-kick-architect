@@ -150,3 +150,52 @@ TEST_CASE ("Settings: rendert und Escape", "[ui][settings]")
     REQUIRE (o.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey)));
     REQUIRE (closed == 1);
 }
+
+TEST_CASE ("Settings: Klick schaltet bool-Zeile um und speichert prefs.json (N30)",
+           "[ui][settings][n30]")
+{
+    JuceGuiScope guiScope;
+    TempDirectory temp;
+
+    const auto file = temp.file ("prefs.json");
+
+    Prefs p (file);
+    SettingsOverlay o (p);
+
+    o.setRows ({ { "Audio", "audio.enabled", "Audio aktiv", "bool" },
+                 { "Audio", "audio.sr",      "Sample Rate", "number" } });
+    o.setSize (800, 560);
+
+    const auto bounds = o.rowBoundsFor (0);
+    REQUIRE_FALSE (bounds.isEmpty());
+
+    const auto click = [&o] (juce::Point<int> position)
+    {
+        const auto now = juce::Time::getCurrentTime();
+
+        o.mouseDown (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(),
+                                       position.toFloat(),
+                                       juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier),
+                                       1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &o, &o,
+                                       now, position.toFloat(), now, 1, false));
+    };
+
+    REQUIRE_FALSE ((bool) o.rowValue (0));
+
+    click (bounds.getCentre());
+    CHECK ((bool) o.rowValue (0));
+
+    // Die Datei gibt es und traegt den Schalter.
+    REQUIRE (file.existsAsFile());
+
+    Prefs reloaded (file);
+    REQUIRE (reloaded.load());
+    CHECK ((bool) reloaded.get ("audio.enabled"));
+
+    // Zweiter Klick schaltet zurueck; Zahlenzeilen bleiben unveraendert.
+    click (bounds.getCentre());
+    CHECK_FALSE ((bool) o.rowValue (0));
+
+    click (o.rowBoundsFor (1).getCentre());
+    CHECK_FALSE (p.contains ("audio.sr"));
+}

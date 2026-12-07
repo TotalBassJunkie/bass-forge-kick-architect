@@ -70,7 +70,7 @@ private:
     void chooseImpulseResponse();
     void applyImpulseEntry (int row);
     void readCurvesFromModule();
-    void writeCurvesToModule();
+    void writeCurvesToModule (bool writeBackNow);
 
     void paintCurve (juce::Graphics& g, juce::Rectangle<int> area,
                      const std::array<float, numPoints>& values,
@@ -88,7 +88,8 @@ private:
     juce::TextButton irButton { "IR waehlen ..." };
     // IR-Browser (Ticket B-152): User- und Factory-Ordner als Liste.
     // Der Model-Zeiger muss den ListBox ueberleben -> Model zuerst deklarieren.
-    ImpulseLibrary impulseLibrary;
+    // N34: gemeinsame, einmal gescannte Bibliothek (ImpulseLibrary::shared()).
+    ImpulseLibrary& impulseLibrary { ImpulseLibrary::shared() };
     std::unique_ptr<IrListModel> irListModel;
     juce::ListBox irList { "IR-Browser", nullptr };
     int irListRowCount = -1;   ///< zuletzt gezaehlte Zeilen (spart Repaints im 15-Hz-Timer)

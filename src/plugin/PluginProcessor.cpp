@@ -1192,6 +1192,14 @@ void PluginProcessor::applyState (const KickState& state)
     setFxChain (state.fxChain());
 
     updateModuleRenderLength();
+
+    // N27: Editoren erkennen den Austausch (Host-Recall, Preset, Undo) sonst
+    // erst beim Tabwechsel. Nur vom Message-Thread melden; ein Host kann
+    // setStateInformation() auch anderswo rufen, dann bleibt es beim alten
+    // Verhalten (der Editor-Timer liest ohnehin neu).
+    if (auto* manager = juce::MessageManager::getInstanceWithoutCreating())
+        if (manager->isThisTheMessageThread())
+            sendChangeMessage();
 }
 
 void PluginProcessor::rebuildEngineChain()
@@ -1427,6 +1435,9 @@ void PluginProcessor::setModuleEnabled (int slot, bool shouldBeEnabled)
 
 void PluginProcessor::writeBackModuleStates()
 {
+    ++writeBackCounter;
+
+
     // Struktur-Kinder, die ein Modul selbst besitzt. Sie werden **immer**
     // entfernt und danach neu geschrieben: liefert `getState()` bei leerer
     // Struktur (z. B. alle Baender geloescht) gar kein `<Band>` mehr, bliebe

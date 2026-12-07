@@ -35,6 +35,7 @@ namespace ui { class BrandLookAndFeel; }
  * Der Editor haelt nur den Rahmen; Zustand lesen und schreiben die Seiten.
  */
 class PluginEditor final : public juce::AudioProcessorEditor,
+                           private juce::ChangeListener,
                            private juce::Timer
 {
 public:
@@ -58,6 +59,14 @@ public:
 
     /** Oeffnet das Library-Overlay (B-100). */
     void openLibrary();
+    /**
+     * N29: Doppelklick/Enter in der Library. `payload` ist der Pfad eines
+     * Presets; es wird geladen (ein Undo-Schritt), danach schliesst das
+     * Overlay (asynchron, der Aufruf kommt aus dessen eigener Liste).
+     * @returns true, wenn das Preset geladen wurde.
+     */
+    bool activateLibraryItem (const juce::String& payload);
+
     /** Oeffnet das Settings-Overlay (B-101). */
     void openSettings();
     /** Oeffnet den Preset-Manager (B-102). */
@@ -71,6 +80,9 @@ public:
 
 private:
     void timerCallback() override;
+
+    /** N27: der Prozessor hat Kette/Parameter ausgetauscht (Host-Recall, Preset, Undo). */
+    void changeListenerCallback (juce::ChangeBroadcaster* source) override;
 
     void showPage (bool showFxPage);
     void layoutHeader();

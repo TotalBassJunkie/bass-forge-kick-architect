@@ -25,6 +25,41 @@ ModuleStructureView::ModuleStructureView (PluginProcessor& processor, int slotIn
     setOpaque (false);
 }
 
+ModuleStructureView::~ModuleStructureView()
+{
+    // Wird die Ansicht mitten in einer Geste abgebaut (Kettenumbau), darf die
+    // Struktur nicht im Modul verloren gehen.
+    flushStructureWriteBack();
+    endUndoGesture();
+}
+
+void ModuleStructureView::beginUndoGesture (const juce::String& name)
+{
+    if (undoGestureOpen)
+        return;
+
+    proc.beginStateEdit (name);
+    undoGestureOpen = true;
+}
+
+void ModuleStructureView::endUndoGesture()
+{
+    if (! undoGestureOpen)
+        return;
+
+    undoGestureOpen = false;
+    proc.endStateEdit();
+}
+
+void ModuleStructureView::flushStructureWriteBack()
+{
+    if (! structureDirty)
+        return;
+
+    structureDirty = false;
+    proc.writeBackModuleStates();
+}
+
 void ModuleStructureView::paint (juce::Graphics& g)
 {
     auto area = getLocalBounds();

@@ -131,6 +131,9 @@ PluginEditor::PluginEditor (PluginProcessor& processor)
     refreshPresetStrip();
     showPage (false);
 
+    // N27: Austausch der Kette durch den Host/Preset/Undo mitbekommen.
+    proc.addChangeListener (this);
+
     // resized() explizit: die Kinder entstehen erst nach setSize().
     resized();
     startTimerHz (8);
@@ -138,6 +141,8 @@ PluginEditor::PluginEditor (PluginProcessor& processor)
 
 PluginEditor::~PluginEditor()
 {
+    proc.removeChangeListener (this);
+
     setLookAndFeel (nullptr);
     lookAndFeel = nullptr;
 }
@@ -231,7 +236,51 @@ void PluginEditor::openLibrary()
             overlayHostComponent->pop();
     };
 
+    // N29: Doppelklick laedt den Eintrag.
+    overlay->onItemActivated = [this] (const juce::String& payload)
+    {
+        activateLibraryItem (payload);
+    };
+
     overlayHostComponent->push (std::move (overlay));
+}
+
+bool PluginEditor::activateLibraryItem (const juce::String& payload)
+{
+    const juce::File file (payload);
+
+    if (payload.isEmpty() || ! file.existsAsFile())
+        return false;
+
+    juce::String error;
+
+    proc.beginStateEdit ("Preset laden");
+    const auto loaded = proc.loadPreset (file, error);
+
+    if (! loaded)
+        return false;
+
+    proc.endStateEdit();
+
+    presetIndex = -1;
+
+    if (kickPageComponent != nullptr)
+        kickPageComponent->syncFromProcessor();
+
+    if (fxPageComponent != nullptr)
+        fxPageComponent->syncFromProcessor();
+
+    refreshPresetStrip();
+
+    // Der Aufruf kommt aus der Liste des Overlays: erst nach dem Rueckkehren
+    // schliessen, sonst stirbt das Overlay in seinem eigenen Handler.
+    juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<PluginEditor> (this)]
+                                     {
+                                         if (safe != nullptr && safe->overlayHostComponent != nullptr)
+                                             safe->overlayHostComponent->pop();
+                                     });
+
+    return true;
 }
 
 void PluginEditor::openSettings()
@@ -328,6 +377,19 @@ void PluginEditor::showPage (bool showFxPage)
 
     repaint (headerArea);
     resized();
+}
+
+void PluginEditor::changeListenerCallback (juce::ChangeBroadcaster*)
+{
+    // Beide Seiten neu lesen; die FX-Seite baut ihre Karten (und damit die
+    // Struktur-Editoren) auf den neuen Modulen neu auf.
+    if (kickPageComponent != nullptr)
+        kickPageComponent->syncFromProcessor();
+
+    if (fxPageComponent != nullptr)
+        fxPageComponent->syncFromProcessor();
+
+    refreshPresetStrip();
 }
 
 void PluginEditor::timerCallback()

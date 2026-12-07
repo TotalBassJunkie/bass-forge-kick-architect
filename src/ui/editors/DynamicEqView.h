@@ -31,6 +31,14 @@ public:
     int  preferredHeight() const override { return 216; }
     void refresh() override;
 
+    /** Mittelpunkt eines Bandknotens bzw. Plotflaeche in Komponentenkoordinaten (Diagnose/Test). */
+    juce::Point<int>     bandCentre (int band) const;
+    juce::Rectangle<int> graphBounds() const;
+
+    /** Aktuell angezeigte HP-/LP-Kante in Hz (Diagnose/Test). */
+    double highPassFrequency() const noexcept { return highPassHz; }
+    double lowPassFrequency() const noexcept  { return lowPassHz; }
+
     void paintContent (juce::Graphics& g, juce::Rectangle<int> contentArea) override;
 
     void mouseDown (const juce::MouseEvent& event) override;
@@ -73,6 +81,9 @@ private:
     Drag dragMode = Drag::none;
     int  dragBand = -1;
     int  selectedBand = 0;
+
+    /** N25: Abstand Griffpunkt - Mausposition beim Greifen (Pixel). */
+    juce::Point<int> dragGrabOffset;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DynamicEqView)
 };

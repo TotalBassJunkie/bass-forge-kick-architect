@@ -58,6 +58,11 @@ public:
 
     int preferredWidth() const noexcept;   ///< 210
 
+    /** N20: Bereich des gemalten "CHAOS"-Gruppenlabels bzw. der Chaos-Knoepfe
+        (Diagnose/Test, dieselbe Aufteilung wie paint()/resized()). */
+    juce::Rectangle<int> chaosLabelBounds() const;
+    juce::Rectangle<int> chaosButtonsBounds() const;
+
     std::function<void (const juce::String& styleId)> onStyleSelected;   // "" = FREE BUILD
     std::function<void()>                   onRandomizeRequested;
     std::function<void (ChaosFlags)>         onChaosToggled;
