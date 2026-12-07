@@ -82,6 +82,9 @@ private:
     void refreshKnobs();
     void writeParam (const ParamDesc& desc, double normalised);
 
+    /** Ende eines Reglerzugs: einmal voll uebernehmen (Pre-Render) und Undo-Schritt schliessen. */
+    void finishDrag();
+
     void paintBand (juce::Graphics& g, juce::Rectangle<int> area) const;
     void paintKnobs (juce::Graphics& g) const;
 
@@ -133,6 +136,11 @@ private:
 
     /** 0 = VOL/PITCH/STRETCH, 1 = TRIM/FADE. */
     int page = 0;
+
+    // --- Reglerzug (H1/M18) ------------------------------------------------
+    bool dragging = false;          ///< ein Slider ist gerade gegriffen
+    bool preRenderPending = false;  ///< im Zug wurde ohne Vorab-Rendering geschrieben
+    bool undoEditOpen = false;      ///< `beginStateEdit()` ist offen
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SlotCard)
 };

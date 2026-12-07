@@ -235,6 +235,24 @@ public:
      */
     void applySlotSettings (int slot);
 
+    /**
+     * Leichte Variante fuer Reglerzuege (H1/M18): schreibt nur die Parameter
+     * dieses Slots in die Voice. Kein `captureState()` und kein WSOLA-Rendering;
+     * ein bereits angehaengter KEEP-PITCH-Puffer bleibt bis zum naechsten
+     * `applySlotSettings()` stehen. Der Aufrufer ruft am Ende des Zugs einmal
+     * `applySlotSettings()` auf. Nur vom Message-Thread aufrufen.
+     */
+    void applySlotSettingsLive (int slot);
+
+    /** Wie oft seit dem Start wirklich per WSOLA vorgerendert wurde (Diagnose/Test). */
+    int getPreRenderRenderCount() const noexcept { return assembler.preRenderRenderCount(); }
+
+    /** Schluessel des Vorab-Renderings eines Slots; `nullptr` = Rohquelle (Diagnose/Test). */
+    const PreRenderKey* getSlotPreRenderKey (int slot) const noexcept { return assembler.slotPreRenderKey (slot); }
+
+    /** Wie oft `captureState()` seit dem Start lief (Diagnose/Test, M18). */
+    int getCaptureStateCount() const noexcept { return captureStateCounter.load(); }
+
     /** Wie `applySlotSettings()`, fuer alle zwoelf Slots. */
     void applyAllSlotSettings();
 
@@ -446,6 +464,9 @@ private:
      * zuerst hier (siehe `setFxChain()`), `captureState()` liest sie von hier.
      */
     juce::ValueTree extraState;
+
+    /** Zaehler fuer Diagnose/Tests; `captureState()` ist const. */
+    mutable std::atomic<int> captureStateCounter { 0 };
 
     KickRenderer     renderer;
     FxChainProcessor fxChain;

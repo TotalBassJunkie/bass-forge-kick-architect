@@ -289,7 +289,8 @@ void KickAssembler::clearSlot (int slot, KickRenderer& renderer)
     envelopes[(size_t) slot] = {};
 }
 
-bool KickAssembler::applySlotSettings (int slot, const KickState& state, KickRenderer& renderer)
+bool KickAssembler::applySlotSettings (int slot, const KickState& state, KickRenderer& renderer,
+                                       bool refreshPreRender)
 {
     if (! juce::isPositiveAndBelow (slot, KickState::kNumSlots))
         return false;
@@ -307,8 +308,20 @@ bool KickAssembler::applySlotSettings (int slot, const KickState& state, KickRen
         effective.trimEndSeconds = length;
 
     renderer.setSlotSettings (slot, effective);
-    updatePreRender (slot, effective, renderer);
+
+    if (refreshPreRender)
+        updatePreRender (slot, effective, renderer);
+
     return true;
+}
+
+const PreRenderKey* KickAssembler::slotPreRenderKey (int slot) const noexcept
+{
+    if (! juce::isPositiveAndBelow (slot, KickState::kNumSlots)
+        || preRendered[(size_t) slot] == nullptr)
+        return nullptr;
+
+    return &preRenderKeys[(size_t) slot];
 }
 
 void KickAssembler::updatePreRender (int slot, const VoiceSettings& settings, KickRenderer& renderer)
@@ -333,6 +346,7 @@ void KickAssembler::updatePreRender (int slot, const VoiceSettings& settings, Ki
         key.mode           = 0;   // keepPitch
 
         next = preRenderCache.getOrRender (key, *buffers[index], sourceRates[index]);
+        preRenderKeys[index] = key;
     }
 
     // Erst die Voice umhaengen, dann den alten Puffer freigeben.

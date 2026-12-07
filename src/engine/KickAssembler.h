@@ -78,9 +78,25 @@ public:
      * Uebernimmt nur die Slot-Parameter (Vol, Position, Trims, Fades, Mute/Solo)
      * fuer einen bereits geladenen Slot in den Renderer (B-154).
      *
+     * @param refreshPreRender false = den WSOLA-Puffer (KEEP PITCH) nicht neu
+     *        rendern, sondern den bisherigen weiterverwenden. Fuer Reglerzuege:
+     *        der Aufrufer ruft am Ende einmal mit `true` auf.
      * @returns false, wenn der Slot nicht geladen ist.
      */
-    bool applySlotSettings (int slot, const KickState& state, KickRenderer& renderer);
+    bool applySlotSettings (int slot, const KickState& state, KickRenderer& renderer,
+                            bool refreshPreRender = true);
+
+    /**
+     * Wie oft der Cache seit dem Start wirklich per WSOLA gerendert hat
+     * (Diagnose/Test, H1: ein Reglerzug darf nicht je Schritt rendern).
+     */
+    int preRenderRenderCount() const noexcept { return preRenderCache.renderCount(); }
+
+    /**
+     * Schluessel des Vorab-Renderings, das ein Slot gerade abspielt; `nullptr`,
+     * wenn der Slot die Rohquelle nutzt (Diagnose/Test).
+     */
+    const PreRenderKey* slotPreRenderKey (int slot) const noexcept;
 
     /** Wellenform eines Slots; `valid == false`, solange nichts geladen ist. */
     const SampleEnvelope& envelope (int slot) const noexcept;
@@ -157,6 +173,7 @@ private:
     PreRenderCache preRenderCache { 16 };
     std::array<std::shared_ptr<const PreRendered>, (size_t) KickState::kNumSlots> preRendered;
     std::array<juce::String, (size_t) KickState::kNumSlots> sampleIds;
+    std::array<PreRenderKey, (size_t) KickState::kNumSlots> preRenderKeys;
 
     /** Anzeige-Huellen der geladenen Slots (B-156). */
     std::array<SampleEnvelope, (size_t) KickState::kNumSlots> envelopes;

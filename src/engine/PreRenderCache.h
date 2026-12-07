@@ -75,6 +75,9 @@ public:
                                                     double sourceSampleRate);
 
     int          size() const noexcept;
+
+    /** Wie oft `getOrRender()` wirklich gerendert hat (Cache-Treffer zaehlen nicht). Diagnose/Test. */
+    int          renderCount() const noexcept { return renderedCount; }
     juce::int64  totalBytes() const noexcept;
     void         clear();
     int          maxEntries() const noexcept;
@@ -83,6 +86,7 @@ private:
     // Feldname weicht vom Vertragstext ab: ein Datenelement und eine Methode
     // duerfen in C++ nicht denselben Namen tragen. maxEntries() bleibt Zugriff.
     int maxEntryCount = 16;
+    int renderedCount = 0;
 
     // LRU-Gewicht steht in `lastUse` (parallel zu `entries`); verdraengt wird
     // der Eintrag mit dem kleinsten Wert, also der am laengsten unbenutzte.

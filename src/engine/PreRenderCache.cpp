@@ -166,6 +166,7 @@ std::shared_ptr<const PreRendered> PreRenderCache::getOrRender (const PreRenderK
     if (auto hit = get (key))
         return hit;
 
+    ++renderedCount;
     put (key, render (source, sourceSampleRate, key.pitchSemitones,
                       key.stretchFactor, key.mode));
 

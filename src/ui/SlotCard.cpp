@@ -46,7 +46,13 @@ SlotCard::SlotCard (PluginProcessor& processor, int slot, Listener& owner)
     setSize (180, kPreferredHeight);
 }
 
-SlotCard::~SlotCard() = default;
+SlotCard::~SlotCard()
+{
+    // Ein Zug, der mit der Karte endet (Seitenwechsel, Editor zu), schliesst
+    // seinen Undo-Schritt, damit die Historie nicht offen bleibt.
+    if (undoEditOpen)
+        proc.endStateEdit();
+}
 
 void SlotCard::buildControls()
 {
@@ -176,6 +182,12 @@ void SlotCard::buildControls()
             cardOwner.slotCardChanged (slotIndex_);
         };
 
+        // H1/M18: Ein Reglerzug ist EINE Aenderung. Waehrend des Zugs gehen nur
+        // die Slot-Parameter live in die Voice; Vorab-Rendering (WSOLA) und der
+        // Undo-Punkt (voller Zustand) kommen einmal am Ende.
+        slider.onDragStart = [this] { dragging = true; };
+        slider.onDragEnd   = [this] { finishDrag(); };
+
         addChildComponent (slider);   // Sichtbarkeit steuert die Seite
         knobs.push_back (std::move (knob));
     };
@@ -212,11 +224,46 @@ void SlotCard::setPage (int newPage)
 
 void SlotCard::writeParam (const ParamDesc& desc, double normalised)
 {
+    if (dragging && ! undoEditOpen)
+    {
+        // Erste Aenderung des Zugs: Zustand VOR der Aenderung merken (ein
+        // `captureState()` je Zug). Ein Klick ohne Aenderung legt nichts an.
+        proc.beginStateEdit ("Slot-Regler");
+        undoEditOpen = true;
+    }
+
     if (auto* parameter = proc.parameters().getParameter (desc.id))
         parameter->setValueNotifyingHost ((float) juce::jlimit (0.0, 1.0, normalised));
 
     // Sofort in den Renderer: der naechste Kick klingt mit dem neuen Wert.
-    proc.applySlotSettings (slotIndex_);
+    if (dragging)
+    {
+        proc.applySlotSettingsLive (slotIndex_);
+        preRenderPending = true;
+    }
+    else
+    {
+        proc.applySlotSettings (slotIndex_);
+    }
+}
+
+void SlotCard::finishDrag()
+{
+    dragging = false;
+
+    // Der letzte Wert wird immer vorgerendert, auch wenn der Zug mitten in
+    // einer Bewegung endet.
+    if (preRenderPending)
+    {
+        preRenderPending = false;
+        proc.applySlotSettings (slotIndex_);
+    }
+
+    if (undoEditOpen)
+    {
+        undoEditOpen = false;
+        proc.endStateEdit();
+    }
 }
 
 void SlotCard::refreshFlags (const KickState& state)

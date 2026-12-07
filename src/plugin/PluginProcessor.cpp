@@ -611,6 +611,27 @@ void PluginProcessor::applySlotSettings (int slot)
     assembler.applySlotSettings (slot, captureState(), renderer);
 }
 
+void PluginProcessor::applySlotSettingsLive (int slot)
+{
+    if (! juce::isPositiveAndBelow (slot, KickState::kNumSlots))
+        return;
+
+    // Nur die Parameter dieses Slots und der Dehnungsmodus: kein Parsen von
+    // `extraState` (Slots, FX-Kette) und kein Spiegeln der FX-Module.
+    KickState light;
+    const auto prefix = "l" + juce::String (slot) + "_";
+
+    for (const auto& d : ParameterRegistry::get().all())
+        if (d.id.startsWith (prefix))
+            if (auto* p = apvts.getRawParameterValue (d.id))
+                light.setParam (d.id, p->load());
+
+    light.stretchMode() = (StretchMode) (int) extraState.getProperty ("stretchMode", 0);
+
+    ScopedAudioSuspend suspend (*this);
+    assembler.applySlotSettings (slot, light, renderer, false);
+}
+
 void PluginProcessor::applyAllSlotSettings()
 {
     ScopedAudioSuspend suspend (*this);
@@ -937,6 +958,8 @@ juce::AudioProcessorEditor* PluginProcessor::createEditor()
 
 KickState PluginProcessor::captureState() const
 {
+    captureStateCounter.fetch_add (1);
+
     // Basis: der gespeicherte Nicht-Parameter-Zustand. Die Wurzel ist ein
     // `BFKAKick` (Konstruktor, `applyState()`, `setFxChain()`), damit Slots,
     // Rollen, Locks, Sample-Pfade und die FX-Kette verlustfrei zurueckkommen.

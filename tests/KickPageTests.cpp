@@ -595,3 +595,154 @@ TEST_CASE ("KICK-Seite: KEY-Chip ist gesperrt und hat einen Tooltip (M20)", "[ui
     REQUIRE_FALSE (page.keyChipView()->cycleMode());
     REQUIRE (page.keyState().mode() == before);
 }
+
+// H1-Rest: Ein PITCH-/STRETCH-Zug rendert nicht je Schritt per WSOLA, sondern
+// einmal am Ende. Nicht-Zug-Aenderungen (Tippen, Doppelklick, Automation) bleiben sofort.
+TEST_CASE ("KICK-Seite: PITCH/STRETCH-Zug rendert WSOLA einmal am Zugende (H1)",
+           "[ui][kickpage]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 128);
+
+    juce::String error;
+    REQUIRE (proc.setSlotSample (0, writeTestSample ("kick-drag-h1.wav", 0.5), error));
+
+    KickPage page (proc);
+    page.syncFromProcessor();
+
+    auto* card = page.getSlotCard (0);
+    REQUIRE (card != nullptr);
+
+    auto* pitchSlider = dynamic_cast<juce::Slider*> (card->findChildWithID ("l0_pitch"));
+    auto* stretchSlider = dynamic_cast<juce::Slider*> (card->findChildWithID ("l0_stretch"));
+    REQUIRE (pitchSlider != nullptr);
+    REQUIRE (stretchSlider != nullptr);
+
+    const auto* pitchDesc = ParameterRegistry::get().find ("l0_pitch");
+    const auto* stretchDesc = ParameterRegistry::get().find ("l0_stretch");
+    REQUIRE (pitchDesc != nullptr);
+    REQUIRE (stretchDesc != nullptr);
+
+    // Ausgangslage: Rohquelle, nichts vorgerendert.
+    REQUIRE (proc.getSlotPreRenderKey (0) == nullptr);
+    const auto rendersAtStart = proc.getPreRenderRenderCount();
+
+    // --- Zug ueber PITCH: 40 Schritte -----------------------------------------
+    const auto finalPitch = 7.0f;
+    pitchSlider->onDragStart();
+
+    for (int i = 1; i <= 40; ++i)
+        pitchSlider->setValue ((double) pitchDesc->toNormalised (finalPitch * (float) i / 40.0f),
+                               juce::sendNotificationSync);
+
+    // Im Zug: kein WSOLA, der Parameter steht aber schon.
+    CHECK (proc.getPreRenderRenderCount() == rendersAtStart);
+    CHECK (proc.getSlotPreRenderKey (0) == nullptr);
+    CHECK_THAT (readNormalised (proc, "l0_pitch"),
+                WithinAbs ((double) pitchDesc->toNormalised (finalPitch), 1.0e-3));
+
+    pitchSlider->onDragEnd();
+
+    // Am Ende: genau ein Rendering, mit dem Endwert.
+    CHECK (proc.getPreRenderRenderCount() == rendersAtStart + 1);
+    const auto* key = proc.getSlotPreRenderKey (0);
+    REQUIRE (key != nullptr);
+    CHECK_THAT (key->pitchSemitones, WithinAbs ((double) finalPitch, 0.01));
+    CHECK_THAT (key->stretchFactor, WithinAbs (1.0, 1.0e-6));
+
+    // --- Zug ueber STRETCH ----------------------------------------------------
+    const auto rendersAfterPitch = proc.getPreRenderRenderCount();
+    const auto finalStretch = 1.5f;
+    stretchSlider->onDragStart();
+
+    for (int i = 1; i <= 25; ++i)
+        stretchSlider->setValue ((double) stretchDesc->toNormalised (1.0f + 0.5f * (float) i / 25.0f),
+                                 juce::sendNotificationSync);
+
+    CHECK (proc.getPreRenderRenderCount() == rendersAfterPitch);
+    stretchSlider->onDragEnd();
+
+    CHECK (proc.getPreRenderRenderCount() == rendersAfterPitch + 1);
+    key = proc.getSlotPreRenderKey (0);
+    REQUIRE (key != nullptr);
+    CHECK_THAT (key->pitchSemitones, WithinAbs ((double) finalPitch, 0.01));
+    CHECK_THAT (key->stretchFactor, WithinAbs ((double) finalStretch, 0.01));
+
+    // Ein Zug ohne Aenderung rendert nichts.
+    stretchSlider->onDragStart();
+    stretchSlider->onDragEnd();
+    CHECK (proc.getPreRenderRenderCount() == rendersAfterPitch + 1);
+
+    // --- Nicht-Zug-Aenderung (Tippen/Doppelklick/Automation): sofort ------------
+    const auto rendersBeforeTyped = proc.getPreRenderRenderCount();
+    pitchSlider->setValue ((double) pitchDesc->toNormalised (-3.0f), juce::sendNotificationSync);
+
+    CHECK (proc.getPreRenderRenderCount() == rendersBeforeTyped + 1);
+    key = proc.getSlotPreRenderKey (0);
+    REQUIRE (key != nullptr);
+    CHECK_THAT (key->pitchSemitones, WithinAbs (-3.0, 0.01));
+}
+
+// M18-Rest: Waehrend eines Zugs liest nichts den ganzen Zustand; ein Zug ist
+// genau ein Undo-Schritt.
+TEST_CASE ("KICK-Seite: Reglerzug schreibt den vollen Zustand einmal und ist ein Undo-Schritt (M18)",
+           "[ui][kickpage]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 128);
+
+    juce::String error;
+    REQUIRE (proc.setSlotSample (0, writeTestSample ("kick-drag-m18.wav"), error));
+
+    KickPage page (proc);
+    page.syncFromProcessor();
+
+    auto* card = page.getSlotCard (0);
+    REQUIRE (card != nullptr);
+
+    auto* slider = dynamic_cast<juce::Slider*> (card->findChildWithID ("l0_vol"));
+    REQUIRE (slider != nullptr);
+
+    const auto startValue = readNormalised (proc, "l0_vol");
+    REQUIRE_FALSE (proc.canUndo());
+
+    const auto capturesBefore = proc.getCaptureStateCount();
+
+    slider->onDragStart();
+
+    for (int i = 0; i < 60; ++i)
+        slider->setValue (0.30 + 0.004 * (double) i, juce::sendNotificationSync);
+
+    // Im Zug: hoechstens der eine Undo-Schnappschuss, keine Zustandslesung je Schritt.
+    CHECK (proc.getCaptureStateCount() - capturesBefore <= 1);
+
+    // Die Voice folgt trotzdem live.
+    const auto* volDesc = ParameterRegistry::get().find ("l0_vol");
+    REQUIRE (volDesc != nullptr);
+    CHECK_THAT ((double) proc.getSlotVoiceSettings (0).gainLinear,
+                WithinAbs (std::pow (10.0, (double) volDesc->toEngineering ((float) (0.30 + 0.004 * 59.0)) / 20.0),
+                           1.0e-3));
+
+    slider->onDragEnd();
+
+    // Zugende: ein weiterer voller Zustand (Pre-Render), insgesamt <= 2.
+    CHECK (proc.getCaptureStateCount() - capturesBefore <= 2);
+
+    // Genau ein Undo-Schritt fuer den ganzen Zug.
+    REQUIRE (proc.canUndo());
+    CHECK (proc.undo());
+    CHECK_THAT (readNormalised (proc, "l0_vol"), WithinAbs ((double) startValue, 1.0e-3));
+    CHECK_FALSE (proc.canUndo());
+
+    // Ein Klick ohne Aenderung legt keinen Undo-Schritt an.
+    proc.redo();
+    slider->onDragStart();
+    slider->onDragEnd();
+    CHECK (proc.canUndo());
+    CHECK (proc.undo());
+    CHECK_FALSE (proc.canUndo());
+}
