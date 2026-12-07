@@ -101,11 +101,20 @@ VoiceSettings KickAssembler::voiceSettingsForSlot (const KickState& state,
     const auto curvePercent   = engineering (state, prefix + "ficurve", 50.0f);
     const auto shapeAmount    = engineering (state, prefix + "fishape", 0.0f);
 
-    settings.fadeIn.lengthSeconds  = trimmedLengthSeconds * (double) (fadeInPercent * 0.01f);
+    // M5: Fade-Laengen sind Prozent der GETRIMMTEN Laenge (Spec), nicht der
+    // vollen Sample-Laenge. Ein Trim-Ende vor oder auf dem Start heisst "bis zum
+    // Ende des Samples" (wie in `SampleVoice::updateDerived`).
+    const auto startPercent  = juce::jlimit (0.0, 100.0, (double) trimStartPercent);
+    const auto endPercent    = juce::jlimit (0.0, 100.0, (double) trimEndPercent);
+    const auto windowPercent = (endPercent > startPercent) ? (endPercent - startPercent)
+                                                           : (100.0 - startPercent);
+    const auto windowSeconds = trimmedLengthSeconds * windowPercent * 0.01;
+
+    settings.fadeIn.lengthSeconds  = windowSeconds * (double) (fadeInPercent * 0.01f);
     settings.fadeIn.shape          = shapeFromCurve (curvePercent);
     settings.fadeIn.shapeAmount    = shapeAmount;
 
-    settings.fadeOut.lengthSeconds = trimmedLengthSeconds * (double) (fadeOutPercent * 0.01f);
+    settings.fadeOut.lengthSeconds = windowSeconds * (double) (fadeOutPercent * 0.01f);
     settings.fadeOut.shape         = shapeFromCurve (curvePercent);
     settings.fadeOut.shapeAmount   = -shapeAmount;
 

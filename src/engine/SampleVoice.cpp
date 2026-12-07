@@ -5,13 +5,22 @@
 namespace bfka
 {
 
+namespace
+{
+    /** M3: `jlimit`/`jmax` sind NaN-blind; nicht endliche Werte fallen zurueck. */
+    double finiteOr (double value, double fallback) noexcept
+    {
+        return std::isfinite (value) ? value : fallback;
+    }
+} // namespace
+
 // ---------------------------------------------------------------------------
 // Fade-Kurven
 // ---------------------------------------------------------------------------
 float SampleVoice::shapeGain (FadeShape shape, float t, float amount) noexcept
 {
-    const auto s = juce::jlimit (0.0f, 1.0f, t);
-    const auto a = juce::jlimit (-1.0f, 1.0f, amount);
+    const auto s = juce::jlimit (0.0f, 1.0f, std::isfinite (t) ? t : 0.0f);
+    const auto a = juce::jlimit (-1.0f, 1.0f, std::isfinite (amount) ? amount : 0.0f);
 
     switch (shape)
     {
@@ -145,10 +154,11 @@ void SampleVoice::updateDerived() noexcept
 
     const double effectivePitch   = usePreRendered
                                         ? 1.0
-                                        : std::pow (2.0, juce::jlimit (-24.0, 24.0, voiceSettings.pitchSemitones) / 12.0);
+                                        : std::pow (2.0, juce::jlimit (-24.0, 24.0,
+                                                                       finiteOr (voiceSettings.pitchSemitones, 0.0)) / 12.0);
     const double effectiveStretch = usePreRendered
                                         ? 1.0
-                                        : juce::jlimit (0.25, 8.0, voiceSettings.stretchFactor);
+                                        : juce::jlimit (0.25, 8.0, finiteOr (voiceSettings.stretchFactor, 1.0));
 
     pitchRatio   = effectivePitch;
     stretchRatio = effectiveStretch;
@@ -183,9 +193,9 @@ void SampleVoice::updateDerived() noexcept
     }
 
     const auto trimStart = juce::jlimit (0.0, sourceLengthSeconds,
-                                         juce::jmax (0.0, voiceSettings.trimStartSeconds * trimScale));
+                                         juce::jmax (0.0, finiteOr (voiceSettings.trimStartSeconds, 0.0) * trimScale));
 
-    auto trimEnd = voiceSettings.trimEndSeconds * trimScale;
+    auto trimEnd = finiteOr (voiceSettings.trimEndSeconds, 0.0) * trimScale;
 
     // 0 oder "Ende vor Start" heisst: bis zum Ende des Samples.
     if (! (trimEnd > trimStart))
@@ -221,12 +231,12 @@ void SampleVoice::updateDerived() noexcept
 
     // --- Fades: relativ zur getrimmten Laenge, auf diese geklemmt ---------
     fadeInSeconds  = juce::jlimit (0.0, voiceLengthSeconds,
-                                   juce::jmax (0.0, voiceSettings.fadeIn.lengthSeconds));
+                                   juce::jmax (0.0, finiteOr (voiceSettings.fadeIn.lengthSeconds, 0.0)));
     fadeOutSeconds = juce::jlimit (0.0, voiceLengthSeconds,
-                                   juce::jmax (0.0, voiceSettings.fadeOut.lengthSeconds));
+                                   juce::jmax (0.0, finiteOr (voiceSettings.fadeOut.lengthSeconds, 0.0)));
 
     // --- Position: Verschiebung auf der Kick-Zeitachse --------------------
-    startDelaySamples = (juce::int64) std::llround (juce::jmax (0.0, voiceSettings.positionSeconds)
+    startDelaySamples = (juce::int64) std::llround (juce::jmax (0.0, finiteOr (voiceSettings.positionSeconds, 0.0))
                                                         * safeOutputRate);
 
     playable = true;
@@ -353,7 +363,8 @@ void SampleVoice::renderNextBlock (juce::AudioBuffer<float>& target, int startSa
         const auto timeInVoice = (double) voiceIndex / outputRateSafe;
         const auto gain        = gainForSample (timeInVoice, voiceIndex);
 
-        if (gain == 0.0f)
+        // M3: NaN/Inf-Pegel darf weder stumm schalten noch ins Ziel laufen.
+        if (gain == 0.0f || ! std::isfinite (gain))
             continue;
 
         // --- Leseposition mit linearer Interpolation ----------------------

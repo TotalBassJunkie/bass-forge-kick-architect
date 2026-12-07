@@ -4,6 +4,7 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 
 #include <array>
+#include <atomic>
 
 #include "engine/SampleVoice.h"
 
@@ -57,8 +58,13 @@ struct RenderSettings
  *    nicht und nimmt keine Sperre (der Scratch-Puffer wird in `prepare()`
  *    angelegt).
  *  - Ausnahme (B-83b): `setRenderSettings()` wird bei FOLLOW DAW aus
- *    `processBlock()` aufgerufen. Es allokiert nicht, veraendert aber `settings`
- *    ohne Sperre; die UI darf das Tempo deshalb nicht gleichzeitig setzen.
+ *    `processBlock()` aufgerufen. Es allokiert nicht.
+ *  - M1: `setRenderSettings()` ist von jedem Thread aus sicher. Die Felder der
+ *    Einstellungen und die daraus abgeleitete Zeitachse sind einzelne Atomics;
+ *    die Autogain-Rampe (Lese-/Schreibzustand des Audio-Threads) wird nie von
+ *    aussen angefasst: ein Aufrufer hinterlaesst nur einen atomaren Wunsch
+ *    (`autoGainRequest`), den `renderNextBlock()` zu Beginn des Blocks
+ *    uebernimmt.
  */
 class KickRenderer
 {
@@ -137,14 +143,23 @@ public:
 
     // --- Einstellungen -----------------------------------------------------
     void setRenderSettings (const RenderSettings& newSettings);
-    const RenderSettings& renderSettings() const noexcept { return settings; }
+    /** Momentaufnahme der Einstellungen (M1: Kopie, jedes Feld atomar gelesen). */
+    RenderSettings renderSettings() const noexcept;
 
     /** Aktuell wirksames Tempo in BPM. */
-    double bpm() const noexcept { return settings.bpm; }
+    double bpm() const noexcept { return settings.bpm.load (std::memory_order_relaxed); }
 
     // --- Wiedergabe --------------------------------------------------------
     /** Startet alle klingenden Voices bei 0 (Trigger des Kicks). */
     void noteOn();
+
+    /**
+     * M14: All-Notes-Off/All-Sound-Off. Haelt den laufenden Kick an und setzt die
+     * Voices zurueck (kein Allokieren; auch aus dem Audio-Thread zulaessig).
+     * Die laufende Autogain-Messung wird verworfen, weil sie nur einen
+     * abgebrochenen Kick sehen wuerde.
+     */
+    void allNotesOff() noexcept;
 
     /** Addiert den naechsten Block des Kicks in `target` (additiv). */
     void renderNextBlock (juce::AudioBuffer<float>& target, int startSample, int numSamples);
@@ -169,14 +184,18 @@ public:
     double kickLengthSeconds() const noexcept;
 
     /** Beat-Laenge in Ausgabe-Samples. */
-    juce::int64 beatLengthSamples() const noexcept { return beatSamples; }
+    juce::int64 beatLengthSamples() const noexcept { return beatSamples.load (std::memory_order_relaxed); }
 
     // --- Autogain ----------------------------------------------------------
     /** Aktuell angewandte Kick-Verstaerkung (linear, rampenbehaftet). */
     float autoGainLinear() const noexcept { return autoGainCurrent; }
 
-    /** Zielverstaerkung der laufenden Rampe (linear). */
-    float autoGainTargetLinear() const noexcept { return autoGainTarget; }
+    /** Zielverstaerkung der laufenden Rampe (linear); ein offener Wunsch zaehlt mit. */
+    float autoGainTargetLinear() const noexcept
+    {
+        const auto request = autoGainRequest.load (std::memory_order_acquire);
+        return request >= 0.0f ? request : autoGainTarget;
+    }
 
     /** Wurde fuer den letzten Kick ein Body-Pegel gemessen? */
     bool hasBodyMeasurement() const noexcept { return bodyMeasured; }
@@ -194,6 +213,9 @@ private:
     void accumulateBodyEnergy (int numSamples) noexcept;
     void finaliseBodyMeasurement() noexcept;
     void startAutoGainRamp (float targetLinear) noexcept;
+    void requestAutoGain (float targetLinear) noexcept;
+    void applyPendingAutoGainRequest() noexcept;
+    void renderChunk (juce::AudioBuffer<float>& target, int startSample, int numSamples);
     void applyOutputGain (int numSamples) noexcept;
     void addToTarget (juce::AudioBuffer<float>& target, int startSample, int numSamples) const noexcept;
     void finishKick() noexcept;
@@ -206,7 +228,20 @@ private:
     bool anySolo = false;
 
     // --- Konfiguration -----------------------------------------------------
-    RenderSettings settings;
+    /** M1: Einstellungen als einzelne Atomics (Schreiber: UI und Audio-Thread). */
+    struct AtomicSettings
+    {
+        std::atomic<double> bpm              { 150.0 };
+        std::atomic<bool>   cutToOneBeat     { true };
+        std::atomic<double> tailFadeSeconds  { 0.01 };
+        std::atomic<bool>   autoGain         { true };
+        std::atomic<float>  autoGainTargetDb { 0.0f };
+    };
+
+    AtomicSettings settings;
+
+    /** Offener Autogain-Wunsch (linear, < 0 = keiner); nur der Audio-Thread rampt. */
+    std::atomic<float> autoGainRequest { -1.0f };
 
     /** Summenpuffer, in prepare() angelegt; nie im Audio-Thread vergroessert. */
     juce::AudioBuffer<float> scratch;
@@ -219,10 +254,11 @@ private:
     bool        playing             = false;
     juce::int64 samplesSinceTrigger = 0;
 
-    juce::int64 beatSamples      = 0;   ///< Laenge des Kicks in Samples
-    juce::int64 tailFadeSamples  = 0;   ///< Dauer des Ausblendens am Beat-Ende
-    juce::int64 bodyStartSample  = 0;   ///< Beginn des Messfensters
-    juce::int64 bodyEndSample    = 0;   ///< Ende des Messfensters (exklusiv)
+    // Zeitachse (M1: atomar, weil `setRenderSettings()` sie neu berechnet).
+    std::atomic<juce::int64> beatSamples      { 0 };   ///< Laenge des Kicks in Samples
+    std::atomic<juce::int64> tailFadeSamples  { 0 };   ///< Dauer des Ausblendens am Beat-Ende
+    std::atomic<juce::int64> bodyStartSample  { 0 };   ///< Beginn des Messfensters
+    std::atomic<juce::int64> bodyEndSample    { 0 };   ///< Ende des Messfensters (exklusiv)
 
     // --- Autogain-Messung --------------------------------------------------
     double      bodySumSquares = 0.0;   ///< Summe der Quadrate (alle Kanaele)

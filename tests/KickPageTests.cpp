@@ -533,3 +533,46 @@ TEST_CASE ("KICK-Seite: Editor baut beide Seiten", "[ui][kickpage]")
     renderOnce (*firstCard, 320, SlotCard::kPreferredHeight);
     renderOnce (*lastCard, 240, SlotCard::kPreferredHeight);
 }
+
+// ---------------------------------------------------------------------------
+// Audit M18: kein Coalescing-Verlust im Regel-Schreibpfad
+// ---------------------------------------------------------------------------
+TEST_CASE ("KICK-Seite M18: 50 Reglerereignisse -> hoechstens ein Visualiser-Refresh je Tick",
+           "[ui][kickpage][audit]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 128);
+
+    KickPage page (proc);
+    page.syncFromProcessor();
+
+    auto* card = page.getSlotCard (0);
+    REQUIRE (card != nullptr);
+
+    auto* slider = dynamic_cast<juce::Slider*> (card->findChildWithID ("l0_vol"));
+    REQUIRE (slider != nullptr);
+
+    auto& vis = page.visualizer();
+    const auto refreshesBefore = vis.refreshCount();
+
+    // Ein Drag: 50 Wertaenderungen.
+    for (int i = 0; i < 50; ++i)
+        slider->setValue (0.30 + 0.004 * (double) i, juce::sendNotificationSync);
+
+    // Die Parameter wirken sofort ...
+    CHECK_THAT (readNormalised (proc, "l0_vol"), WithinAbs (0.30 + 0.004 * 49.0, 1.0e-3));
+
+    // ... der Visualiser wurde aber nicht je Ereignis neu gelesen, nur vorgemerkt.
+    CHECK (vis.refreshCount() == refreshesBefore);
+    CHECK (page.hasPendingVisualizerRefresh());
+
+    // Ein Tick arbeitet alles mit genau einem Refresh ab.
+    page.flushPendingUpdates();
+    CHECK (vis.refreshCount() == refreshesBefore + 1);
+    CHECK_FALSE (page.hasPendingVisualizerRefresh());
+
+    page.flushPendingUpdates();
+    CHECK (vis.refreshCount() == refreshesBefore + 1);
+}

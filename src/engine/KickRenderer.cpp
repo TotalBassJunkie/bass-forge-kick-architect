@@ -44,6 +44,8 @@ void KickRenderer::reset()
 
     // Eine evtl. laufende Rampe sofort abschliessen, damit nach einem Stop kein
     // halb ausgesteuerter Zustand stehen bleibt.
+    applyPendingAutoGainRequest();
+
     autoGainRampRemaining = 0;
     autoGainRampStep      = 0.0f;
     autoGainCurrent       = autoGainTarget;
@@ -167,40 +169,65 @@ void KickRenderer::updateSoloState() noexcept
 // und muss deshalb allokationsfrei bleiben. `updateTimeline()` rechnet nur,
 // `startAutoGainRamp()` setzt Zaehler; keine der beiden Funktionen fordert
 // Speicher an.
+//
+// M1: Der Aufruf ist thread-sicher. Jedes Feld ist ein eigenes Atomic, die
+// abgeleitete Zeitachse ebenfalls; die Autogain-Rampe gehoert dem Audio-Thread
+// und wird hier nur ueber `requestAutoGain()` angefordert.
 void KickRenderer::setRenderSettings (const RenderSettings& newSettings)
 {
-    settings = newSettings;
+    settings.bpm.store (newSettings.bpm, std::memory_order_relaxed);
+    settings.cutToOneBeat.store (newSettings.cutToOneBeat, std::memory_order_relaxed);
+    settings.tailFadeSeconds.store (newSettings.tailFadeSeconds, std::memory_order_relaxed);
+    settings.autoGain.store (newSettings.autoGain, std::memory_order_relaxed);
+    settings.autoGainTargetDb.store (newSettings.autoGainTargetDb, std::memory_order_relaxed);
 
     updateTimeline();
 
     // Autogain abgeschaltet: zurueck auf Einheitsverstaerkung (mit Rampe).
-    if (! settings.autoGain)
-        startAutoGainRamp (1.0f);
+    if (! newSettings.autoGain)
+        requestAutoGain (1.0f);
+}
+
+RenderSettings KickRenderer::renderSettings() const noexcept
+{
+    RenderSettings result;
+    result.bpm              = settings.bpm.load (std::memory_order_relaxed);
+    result.cutToOneBeat     = settings.cutToOneBeat.load (std::memory_order_relaxed);
+    result.tailFadeSeconds  = settings.tailFadeSeconds.load (std::memory_order_relaxed);
+    result.autoGain         = settings.autoGain.load (std::memory_order_relaxed);
+    result.autoGainTargetDb = settings.autoGainTargetDb.load (std::memory_order_relaxed);
+    return result;
 }
 
 void KickRenderer::updateTimeline() noexcept
 {
     const auto rate = juce::jmax (1.0, preparedSampleRate);
 
-    beatSamples = (juce::int64) std::llround (beatLengthSeconds() * rate);
+    auto beat = (juce::int64) std::llround (beatLengthSeconds() * rate);
 
-    if (beatSamples < 1)
-        beatSamples = 1;
+    if (beat < 1)
+        beat = 1;
 
-    tailFadeSamples = (juce::int64) std::llround (juce::jmax (0.0, settings.tailFadeSeconds) * rate);
-    tailFadeSamples = juce::jlimit ((juce::int64) 0, beatSamples, tailFadeSamples);
+    const auto fadeSeconds = settings.tailFadeSeconds.load (std::memory_order_relaxed);
+    auto fade = (juce::int64) std::llround (juce::jmax (0.0, fadeSeconds) * rate);
+    fade = juce::jlimit ((juce::int64) 0, beat, fade);
 
     // Messfenster des Autogains (20 ms .. 120 ms nach dem Trigger).
-    bodyStartSample = (juce::int64) std::llround (kBodyWindowStartSeconds * rate);
-    bodyEndSample   = (juce::int64) std::llround (kBodyWindowEndSeconds * rate);
+    const auto bodyStart = (juce::int64) std::llround (kBodyWindowStartSeconds * rate);
+    auto bodyEnd         = (juce::int64) std::llround (kBodyWindowEndSeconds * rate);
 
-    if (bodyEndSample <= bodyStartSample)
-        bodyEndSample = bodyStartSample + 1;
+    if (bodyEnd <= bodyStart)
+        bodyEnd = bodyStart + 1;
+
+    beatSamples.store (beat, std::memory_order_relaxed);
+    tailFadeSamples.store (fade, std::memory_order_relaxed);
+    bodyStartSample.store (bodyStart, std::memory_order_relaxed);
+    bodyEndSample.store (bodyEnd, std::memory_order_relaxed);
 }
 
 double KickRenderer::beatLengthSeconds() const noexcept
 {
-    auto tempo = settings.bpm;
+    auto tempo = settings.bpm.load (std::memory_order_relaxed);
 
     if (! (tempo > 0.0))          // faengt auch NaN ab
         tempo = 150.0;
@@ -212,7 +239,7 @@ double KickRenderer::beatLengthSeconds() const noexcept
 
 double KickRenderer::kickLengthSeconds() const noexcept
 {
-    if (settings.cutToOneBeat)
+    if (settings.cutToOneBeat.load (std::memory_order_relaxed))
         return beatLengthSeconds();
 
     // KICK LENGTH = FULL SAMPLE: die laengste belegte Voice bestimmt die Laenge.
@@ -234,6 +261,7 @@ void KickRenderer::noteOn()
         return;
 
     updateSoloState();
+    applyPendingAutoGainRequest();
 
     playing             = true;
     samplesSinceTrigger = 0;
@@ -255,9 +283,45 @@ void KickRenderer::noteOn()
     }
 }
 
+void KickRenderer::allNotesOff() noexcept
+{
+    playing             = false;
+    samplesSinceTrigger = 0;
+
+    resetBodyMeasurement();
+
+    for (auto& voice : voices)
+        voice.reset();
+}
+
 void KickRenderer::renderNextBlock (juce::AudioBuffer<float>& target, int startSample, int numSamples)
 {
-    if (! prepared || (! playing) || numSamples <= 0)
+    if (! prepared)
+        return;
+
+    // M1: offenen Autogain-Wunsch der UI am Blockanfang uebernehmen.
+    applyPendingAutoGainRequest();
+
+    // M2: JUCE garantiert keine feste Blockgroesse. Ein Block, der groesser ist
+    // als der in `prepare()` angelegte Summenpuffer, wird in Stuecken gerendert,
+    // statt hinten abgeschnitten zu werden.
+    const auto chunkSize = juce::jmax (1, scratch.getNumSamples());
+    const auto targetSamples = target.getNumSamples();
+
+    while (numSamples > 0 && playing && startSample >= 0 && startSample < targetSamples)
+    {
+        const auto chunk = juce::jmin (numSamples, chunkSize);
+
+        renderChunk (target, startSample, chunk);
+
+        startSample += chunk;
+        numSamples  -= chunk;
+    }
+}
+
+void KickRenderer::renderChunk (juce::AudioBuffer<float>& target, int startSample, int numSamples)
+{
+    if ((! playing) || numSamples <= 0)
         return;
 
     const auto targetChannels = target.getNumChannels();
@@ -274,10 +338,13 @@ void KickRenderer::renderNextBlock (juce::AudioBuffer<float>& target, int startS
     if (samples <= 0)
         return;
 
+    const auto cutToOneBeat = settings.cutToOneBeat.load (std::memory_order_relaxed);
+    const auto beat         = beatSamples.load (std::memory_order_relaxed);
+
     // KICK LENGTH = 1 BEAT: hinter dem Beat traegt der Renderer nichts mehr bei.
-    if (settings.cutToOneBeat)
+    if (cutToOneBeat)
     {
-        const auto remaining = beatSamples - samplesSinceTrigger;
+        const auto remaining = beat - samplesSinceTrigger;
 
         samples = (int) juce::jlimit ((juce::int64) 0, (juce::int64) samples, remaining);
     }
@@ -306,10 +373,10 @@ void KickRenderer::renderNextBlock (juce::AudioBuffer<float>& target, int startS
 
     samplesSinceTrigger += (juce::int64) samples;
 
-    if ((! bodyFinalised) && samplesSinceTrigger >= bodyEndSample)
+    if ((! bodyFinalised) && samplesSinceTrigger >= bodyEndSample.load (std::memory_order_relaxed))
         finaliseBodyMeasurement();
 
-    if (settings.cutToOneBeat && samplesSinceTrigger >= beatSamples)
+    if (cutToOneBeat && samplesSinceTrigger >= beat)
         finishKick();
     else if (! anyVoiceActive())
         finishKick();
@@ -347,7 +414,7 @@ int KickRenderer::numActiveVoices() const noexcept
 void KickRenderer::resetAutoGain() noexcept
 {
     resetBodyMeasurement();
-    startAutoGainRamp (1.0f);
+    requestAutoGain (1.0f);
 }
 
 void KickRenderer::resetBodyMeasurement() noexcept
@@ -364,8 +431,9 @@ void KickRenderer::accumulateBodyEnergy (int numSamples) noexcept
     if (bodyFinalised || numSamples <= 0)
         return;
 
-    const auto from = juce::jmax (samplesSinceTrigger, bodyStartSample);
-    const auto to   = juce::jmin (samplesSinceTrigger + (juce::int64) numSamples, bodyEndSample);
+    const auto from = juce::jmax (samplesSinceTrigger, bodyStartSample.load (std::memory_order_relaxed));
+    const auto to   = juce::jmin (samplesSinceTrigger + (juce::int64) numSamples,
+                                  bodyEndSample.load (std::memory_order_relaxed));
 
     if (to <= from)
         return;
@@ -398,7 +466,9 @@ void KickRenderer::finaliseBodyMeasurement() noexcept
 
     bodyFinalised = true;
 
-    if ((! settings.autoGain) || settings.autoGainTargetDb != settings.autoGainTargetDb)
+    const auto targetDb = settings.autoGainTargetDb.load (std::memory_order_relaxed);
+
+    if ((! settings.autoGain.load (std::memory_order_relaxed)) || targetDb != targetDb)
         return;
 
     if (bodyValues <= 0)
@@ -415,10 +485,24 @@ void KickRenderer::finaliseBodyMeasurement() noexcept
 
     const auto correctionDb = juce::jlimit (-(double) kMaxAutoGainDb,
                                             (double) kMaxAutoGainDb,
-                                            (double) settings.autoGainTargetDb
+                                            (double) targetDb
                                                 - (double) bodyRmsDbValue);
 
     startAutoGainRamp (dbToGain (correctionDb));
+}
+
+void KickRenderer::requestAutoGain (float targetLinear) noexcept
+{
+    // Nie von aussen rampen: nur den Wunsch hinterlegen (M1).
+    autoGainRequest.store (targetLinear > 0.0f ? targetLinear : 0.0f, std::memory_order_release);
+}
+
+void KickRenderer::applyPendingAutoGainRequest() noexcept
+{
+    const auto request = autoGainRequest.exchange (-1.0f, std::memory_order_acq_rel);
+
+    if (request >= 0.0f)
+        startAutoGainRamp (request);
 }
 
 void KickRenderer::startAutoGainRamp (float targetLinear) noexcept
@@ -451,10 +535,13 @@ void KickRenderer::applyOutputGain (int numSamples) noexcept
     juce::int64 fadeLength = 0;
     juce::int64 fadeStart  = 0;
 
-    if (settings.cutToOneBeat && tailFadeSamples > 0)
+    const auto tailFade = tailFadeSamples.load (std::memory_order_relaxed);
+
+    if (settings.cutToOneBeat.load (std::memory_order_relaxed) && tailFade > 0)
     {
-        fadeLength = tailFadeSamples;
-        fadeStart  = juce::jmax ((juce::int64) 0, beatSamples - fadeLength);
+        fadeLength = tailFade;
+        fadeStart  = juce::jmax ((juce::int64) 0,
+                                 beatSamples.load (std::memory_order_relaxed) - fadeLength);
     }
 
     const auto channels = scratch.getNumChannels();

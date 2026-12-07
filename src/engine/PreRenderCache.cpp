@@ -296,8 +296,36 @@ PreRendered PreRenderCache::render (const juce::AudioBuffer<float>& source,
     WsolaStretcher stretcher;
     stretcher.prepare (sourceSampleRate, numChannels);
 
+    // M4: das Produkt `stretch * ratio` kann bis 8 * 4 = 32 (bzw. 0,25 * 0,25)
+    // erreichen und liegt dann ausserhalb des WSOLA-Bereichs [0,25 .. 8]. Eine
+    // einzelne Stufe wuerde geklemmt, `fitLength` haengte Stille an. Deshalb
+    // wird der Gesamtfaktor in gleiche Teilstufen zerlegt, die je im Bereich liegen.
+    const double totalFactor = stretch * ratio;
+    int passes = 1;
+
+    if (totalFactor > WsolaStretcher::maxFactor)
+        passes = (int) std::ceil (std::log (totalFactor) / std::log (WsolaStretcher::maxFactor) - 1.0e-9);
+    else if (totalFactor < WsolaStretcher::minFactor)
+        passes = (int) std::ceil (std::log (totalFactor) / std::log (WsolaStretcher::minFactor) - 1.0e-9);
+
+    passes = juce::jlimit (1, 4, passes);
+
+    const double passFactor = std::pow (totalFactor, 1.0 / (double) passes);
+
     juce::AudioBuffer<float> stretched;
-    stretcher.process (shifted, stretched, stretch * ratio, true);
+
+    {
+        juce::AudioBuffer<float> stageInput;
+        stageInput.makeCopyOf (shifted);
+
+        for (int pass = 0; pass < passes; ++pass)
+        {
+            stretcher.process (stageInput, stretched, passFactor, true);
+
+            if (pass + 1 < passes)
+                stageInput.makeCopyOf (stretched);
+        }
+    }
 
     fitLength (stretched, targetLength, numChannels);
     result.buffer.makeCopyOf (stretched);

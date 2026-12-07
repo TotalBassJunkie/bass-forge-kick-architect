@@ -310,3 +310,19 @@ TEST_CASE ("Filters: CUTOFF-Sprung wird geglaettet (Rampen-Stetigkeit)", "[fx][f
     // Und der Wert ist auch ueber getParam() atomar lesbar.
     REQUIRE_THAT (module.getParam (FiltersModule::paramCutoff), WithinAbs (10000.0f, 1.0e-3f));
 }
+
+TEST_CASE ("Filters M8: RESO wirkt bei allen Slopes (auch 18 und 30 dB)", "[fx][filt][audit]")
+{
+    FiltersModule module;
+    module.prepare (kSampleRate, kBlockSize);
+
+    // slope-Index 0..4 -> 1..5 Pole; 2 und 4 sind die ungeraden Faelle 18/30 dB.
+    for (const int slope : { 1, 2, 3, 4 })
+    {
+        const auto flat  = measureGainDb (module, 1000.0, 0, slope, 1000.0f, 0.0f);
+        const auto sharp = measureGainDb (module, 1000.0, 0, slope, 1000.0f, 80.0f);
+
+        INFO ("slope " << slope << ": ohne Resonanz " << flat << " dB, mit " << sharp << " dB");
+        REQUIRE (sharp > flat + 3.0);
+    }
+}

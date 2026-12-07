@@ -303,8 +303,9 @@ void FiltersModule::updateCoefficients (const BlockParams& params)
 
         auto q = butterworthQ (i, biquadCount * 2);
 
-        // Die Resonanz sitzt auf der letzten Stufe.
-        if (i == biquadCount - 1 && ! hasFirstOrder)
+        // Die Resonanz sitzt auf der letzten Biquad-Stufe. M8: auch bei ungeraden
+        // Polzahlen (18/30 dB); die First-Order-Stufe dahinter ist Q-neutral.
+        if (i == biquadCount - 1)
             q = applyResonance (q, (double) params.reso, poles);
 
         if (params.type == FilterType::lowPass)

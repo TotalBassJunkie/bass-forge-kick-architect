@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_events/juce_events.h>
 
 #include <memory>
@@ -58,6 +59,61 @@ namespace
 
         return chain;
     }
+
+    /** Schreibt eine WAV mit konstantem Pegel (0,25 s) und liefert den Pfad. */
+    juce::File writeConstantSample (const juce::String& name, float value)
+    {
+        const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                             .getChildFile ("bfka-processor-state-tests");
+        dir.createDirectory();
+
+        const auto file = dir.getChildFile (name);
+        file.deleteFile();
+
+        constexpr double rate = 48000.0;
+        const auto numSamples = (int) (0.25 * rate);
+
+        juce::AudioBuffer<float> buffer (1, numSamples);
+
+        for (int i = 0; i < numSamples; ++i)
+            buffer.setSample (0, i, value);
+
+        std::unique_ptr<juce::FileOutputStream> stream (file.createOutputStream());
+        REQUIRE (stream != nullptr);
+
+        juce::WavAudioFormat format;
+        std::unique_ptr<juce::AudioFormatWriter> writer (
+            format.createWriterFor (stream.get(), rate, 1, 16, {}, 0));
+        REQUIRE (writer != nullptr);
+        stream.release();
+
+        REQUIRE (writer->writeFromAudioSampleBuffer (buffer, 0, numSamples));
+        writer.reset();
+
+        return file;
+    }
+
+    /** Index des ersten Samples ungleich 0 (-1, wenn der Kanal stumm ist). */
+    int firstNonSilentSample (const juce::AudioBuffer<float>& buffer)
+    {
+        for (int n = 0; n < buffer.getNumSamples(); ++n)
+            if (buffer.getSample (0, n) != 0.0f)
+                return n;
+
+        return -1;
+    }
+
+    struct CountingListener final : juce::AudioProcessorListener
+    {
+        void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override {}
+
+        void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails&) override
+        {
+            ++changes;
+        }
+
+        int changes = 0;
+    };
 } // namespace
 
 TEST_CASE ("Prozessor: Zustand mit Slots und FX ueberlebt Speichern/Laden", "[state][plugin]")
@@ -208,4 +264,137 @@ TEST_CASE ("Prozessor: frischer Zustand hat eine leere Kette", "[state][plugin]"
     REQUIRE (! state.fxChain().bypassAll);
     REQUIRE (proc.getEngineModuleCount() == 0);
     REQUIRE (proc.getLatencySamples() == 0);
+}
+
+// ---------------------------------------------------------------------------
+// Audit M13: Bypass bei gemeldeter Latenz
+// ---------------------------------------------------------------------------
+TEST_CASE ("Prozessor M13: Bypass bei Latenz > 0 ohne Assert, Ausgabe stumm", "[state][plugin][audit]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 128);
+    proc.setFxChain (makeLatencyChain());
+    REQUIRE (proc.getLatencySamples() > 0);
+
+    juce::AudioBuffer<float> buffer (2, 128);
+
+    for (int ch = 0; ch < 2; ++ch)
+        for (int n = 0; n < 128; ++n)
+            buffer.setSample (ch, n, 1.0f);
+
+    juce::MidiBuffer midi;
+    midi.addEvent (juce::MidiMessage::noteOn (1, 36, (juce::uint8) 100), 0);
+
+    // Der JUCE-Standard haette hier `jassert (getLatencySamples() == 0)` ausgeloest.
+    proc.processBlockBypassed (buffer, midi);
+
+    for (int ch = 0; ch < 2; ++ch)
+        for (int n = 0; n < 128; ++n)
+            REQUIRE (buffer.getSample (ch, n) == 0.0f);
+
+    REQUIRE (midi.isEmpty());
+}
+
+// ---------------------------------------------------------------------------
+// Audit M14: MIDI-Trigger sample-genau und konsumiert
+// ---------------------------------------------------------------------------
+TEST_CASE ("Prozessor M14: Note-On triggert im selben Block am Sample-Offset", "[state][plugin][audit]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 512);
+
+    juce::String error;
+    REQUIRE (proc.setSlotSample (0, writeConstantSample ("m14-const.wav", 0.5f), error));
+
+    juce::AudioBuffer<float> buffer (2, 512);
+    buffer.clear();
+
+    juce::MidiBuffer midi;
+    midi.addEvent (juce::MidiMessage::noteOn (1, 36, (juce::uint8) 100), 100);
+
+    proc.processBlock (buffer, midi);
+
+    // Erster hoerbarer Sample genau am Offset, nicht erst im Folgeblock.
+    REQUIRE (firstNonSilentSample (buffer) == 100);
+    REQUIRE (buffer.getSample (0, 511) != 0.0f);
+
+    // Das Instrument konsumiert die Ereignisse.
+    REQUIRE (midi.isEmpty());
+    REQUIRE (proc.getLastNote() == 36);
+
+    // Note-On am Blockanfang: sofort hoerbar.
+    juce::AudioBuffer<float> second (2, 512);
+    second.clear();
+
+    juce::MidiBuffer midiAtStart;
+    midiAtStart.addEvent (juce::MidiMessage::noteOn (1, 38, (juce::uint8) 100), 0);
+
+    proc.processBlock (second, midiAtStart);
+    REQUIRE (firstNonSilentSample (second) == 0);
+}
+
+TEST_CASE ("Prozessor M14: All-Notes-Off stoppt den Kick am Sample-Offset", "[state][plugin][audit]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 512);
+
+    juce::String error;
+    REQUIRE (proc.setSlotSample (0, writeConstantSample ("m14-const2.wav", 0.5f), error));
+
+    juce::MidiBuffer start;
+    start.addEvent (juce::MidiMessage::noteOn (1, 36, (juce::uint8) 100), 0);
+
+    juce::AudioBuffer<float> first (2, 512);
+    first.clear();
+    proc.processBlock (first, start);
+    REQUIRE (first.getSample (0, 511) != 0.0f);
+
+    juce::MidiBuffer stop;
+    stop.addEvent (juce::MidiMessage::allNotesOff (1), 64);
+
+    juce::AudioBuffer<float> second (2, 512);
+    second.clear();
+    proc.processBlock (second, stop);
+
+    REQUIRE (second.getSample (0, 63) != 0.0f);
+
+    for (int n = 64; n < 512; ++n)
+        REQUIRE (second.getSample (0, n) == 0.0f);
+
+    REQUIRE (stop.isEmpty());
+    REQUIRE (proc.getLastNote() == -1);
+}
+
+// ---------------------------------------------------------------------------
+// Audit M16: prepareToPlay ohne Dateisystem-Zugriff / ohne Host-Meldung bei
+// unveraenderter Latenz
+// ---------------------------------------------------------------------------
+TEST_CASE ("Prozessor M16: Content-Root steht nach dem Konstruktor, prepareToPlay meldet nichts",
+           "[state][plugin][audit]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor proc;
+
+    // Aufgeloest im Konstruktor (Message-Thread), nicht erst in prepareToPlay.
+    const auto rootBefore = proc.getContentRoot();
+    REQUIRE (rootBefore != juce::File());
+
+    CountingListener listener;
+    proc.addListener (&listener);
+
+    proc.prepareToPlay (48000.0, 256);
+    proc.prepareToPlay (44100.0, 512);
+
+    // Leere Kette: Latenz bleibt 0, also kein `updateHostDisplay()` aus prepare.
+    REQUIRE (listener.changes == 0);
+    REQUIRE (proc.getContentRoot() == rootBefore);
+
+    proc.removeListener (&listener);
 }

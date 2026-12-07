@@ -61,8 +61,14 @@ inline BiquadCoeffs designBiquad (BiquadKind kind,
                                   double q,
                                   double gainDb) noexcept
 {
+    // M11: ungueltige Eingaben liefern die Identitaet (Durchgang) statt UB bei
+    // `clamp (lo > hi)` bzw. NaN-Koeffizienten, die den Zustand vergiften.
+    if (! (sampleRate > 0.0 && std::isfinite (sampleRate) && std::isfinite (freqHz)
+           && std::isfinite (q) && std::isfinite (gainDb)))
+        return {};
+
     const double nyquist = 0.5 * sampleRate;
-    const double f       = std::clamp (freqHz, 10.0, nyquist * 0.98);
+    const double f       = std::clamp (freqHz, 10.0, std::max (10.0, nyquist * 0.98));
     const double qq      = std::max (q, 0.05);
 
     const double w0    = 2.0 * kPi * f / sampleRate;
@@ -149,7 +155,14 @@ inline BiquadCoeffs designBiquad (BiquadKind kind,
 
     const double invA0 = 1.0 / a0;
 
-    return { b0 * invA0, b1 * invA0, b2 * invA0, a1 * invA0, a2 * invA0 };
+    const BiquadCoeffs result { b0 * invA0, b1 * invA0, b2 * invA0, a1 * invA0, a2 * invA0 };
+
+    // M11: Ausgangspruefung (Ueberlauf bei extremem Gain, a0 == 0).
+    if (! (std::isfinite (result.b0) && std::isfinite (result.b1) && std::isfinite (result.b2)
+           && std::isfinite (result.a1) && std::isfinite (result.a2)))
+        return {};
+
+    return result;
 }
 
 /** Zustand einer Transposed-Direct-Form-II-Stufe (double). */

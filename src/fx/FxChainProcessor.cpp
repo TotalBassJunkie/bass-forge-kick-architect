@@ -441,7 +441,11 @@ void FxChainProcessor::process (juce::AudioBuffer<float>& buffer,
                                && sidechain->getNumSamples() >= numSamples
                                && sidechainWork.getNumSamples() >= numSamples;
 
-    for (size_t i = 0; i < moduleList.size(); ++i)
+    // M10: Modul- und Slotliste werden zusammen gebaut; die Schleife haengt
+    // trotzdem nicht an einer der beiden Laengen allein.
+    const auto slotCount = juce::jmin (moduleList.size(), slotList.size());
+
+    for (size_t i = 0; i < slotCount; ++i)
     {
         auto* slot   = slotList[i].get();
         auto* module = moduleList[i].get();
@@ -492,7 +496,10 @@ void FxChainProcessor::process (juce::AudioBuffer<float>& buffer,
             slot->latencyLine.process (buffer, numChannels, numSamples);
             module->setSidechainBuffer (nullptr);
 
-            slot->mixCurrent  = targetMix;
+            // M9: ein abgeschaltetes Modul steht auf "trocken" (0). Beim
+            // Wiedereinschalten rampt MIX dann von 0 auf den Zielwert, statt mit
+            // vollem Nassanteil zu springen (Power-Klick).
+            slot->mixCurrent  = active ? targetMix : 0.0f;
             slot->gainCurrent = targetGain;
 
             captureDisplay (slot->display.post, buffer, numChannels, numSamples);

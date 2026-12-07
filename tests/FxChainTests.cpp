@@ -530,7 +530,15 @@ TEST_CASE ("Latenz wird summiert und beim Ueberspringen gehalten", "[fx]")
         }
 
     // Wieder aktiv: das Modul selbst verzoegert (hier nicht), die Kette nicht.
+    // M9: der erste Block nach dem Einschalten rampt MIX von 0 auf 1 (kein
+    // Power-Klick); danach steht der Wert exakt.
     chainProcessor.setModuleEnabled (1, true);
+
+    juce::AudioBuffer<float> ramping (2, kBlockSize);
+    putImpulse (ramping);
+    chainProcessor.process (ramping);
+
+    REQUIRE (ramping.getSample (0, 0) < 0.5f);
 
     juce::AudioBuffer<float> active (2, kBlockSize);
     putImpulse (active);
@@ -732,4 +740,58 @@ TEST_CASE ("Multiband LINEAR live: Latenz wird nachgezogen (256 Samples)", "[fx]
     module->setParam (linearIndex, 0.0f);
     chainProcessor.refreshLatencies();
     REQUIRE (chainProcessor.totalLatencySamples() == 0);
+}
+
+// ---------------------------------------------------------------------------
+// Audit M9: Wiedereinschalten mit MIX < 1 rampt von trocken
+// ---------------------------------------------------------------------------
+TEST_CASE ("M9: Enable-Flanke bei mix=0.5 rampt statt zu springen", "[fx][audit]")
+{
+    const ScopedTypeOverride neutralPlaceholder (FxType::finalizer,
+                                               [] { return std::make_unique<PassThroughModule> (FxType::finalizer); });
+    constexpr float input = 0.25f;
+
+    auto state = makeModule ("final", 0.5f, 1.0f, false);   // ausgeschaltet, mix 0.5
+    setAttribute (state, "amount", 200.0);                   // nass = 2x Eingang
+
+    FxChain chain;
+    chain.modules.push_back (state);
+
+    FxChainProcessor chainProcessor;
+    chainProcessor.prepare (kSampleRate, kBlockSize);
+    chainProcessor.setChain (chain);
+
+    const auto renderBlock = [&chainProcessor, input] ()
+    {
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        fillBuffer (buffer, input);
+        chainProcessor.process (buffer);
+        return buffer;
+    };
+
+    // Ausgeschaltet: der Eingang geht unveraendert durch.
+    renderBlock();
+    {
+        const auto buffer = renderBlock();
+        REQUIRE_THAT (buffer.getSample (0, 0), WithinAbs (input, 1.0e-6f));
+    }
+
+    chainProcessor.setModuleEnabled (0, true);
+
+    const auto first = renderBlock();
+    const auto fullBlend = input * 0.5f + (input * 2.0f) * 0.5f;   // 0.375
+
+    // Der erste Sample liegt noch beim trockenen Eingang (kein Klick auf 0.375) ...
+    REQUIRE_THAT (first.getSample (0, 0), WithinAbs (input, 5.0e-3f));
+
+    // ... steigt monoton ...
+    for (int s = 1; s < kBlockSize; ++s)
+        REQUIRE (first.getSample (0, s) >= first.getSample (0, s - 1) - 1.0e-6f);
+
+    // ... und erreicht am Blockende die Mischung.
+    REQUIRE_THAT (first.getSample (0, kBlockSize - 1), WithinAbs (fullBlend, 5.0e-3f));
+
+    // Danach steht der Wert exakt.
+    const auto second = renderBlock();
+    REQUIRE_THAT (second.getSample (0, 0), WithinAbs (fullBlend, 1.0e-6f));
 }

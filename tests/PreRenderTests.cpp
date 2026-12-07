@@ -253,3 +253,40 @@ TEST_CASE ("PreRender: sehr kurzes Sample", "[engine][prerender]")
     const auto badRate = PreRenderCache::render (tiny, 0.0, 0.0, 1.0, 0);
     REQUIRE (badRate.buffer.getNumSamples() == 0);
 }
+
+// ===========================================================================
+// Audit M4: stretch * ratio ausserhalb des WSOLA-Bereichs
+// ===========================================================================
+
+TEST_CASE ("PreRender M4: keepPitch +24 Halbtoene mit 4x Stretch liefert volle Laenge ohne Stille",
+           "[engine][prerender][audit]")
+{
+    auto buf = makeSine (100.0, 0.5);
+    const int sourceLength = buf.getNumSamples();
+
+    // 4 * 2^(24/12) = 16 liegt ausserhalb von [0,25 .. 8].
+    const auto out = PreRenderCache::render (buf, kSampleRate, 24.0, 4.0, 0);
+
+    REQUIRE (out.buffer.getNumSamples() == (int) std::lround ((double) sourceLength * 4.0));
+    REQUIRE (allFinite (out.buffer));
+
+    // Das letzte Viertel darf nicht aus angehaengter Stille bestehen.
+    const int total = out.buffer.getNumSamples();
+    const int from  = total - total / 4;
+    double sumSquares = 0.0;
+
+    for (int i = from; i < total; ++i)
+    {
+        const double v = (double) out.buffer.getSample (0, i);
+        sumSquares += v * v;
+    }
+
+    const double rms = std::sqrt (sumSquares / (double) (total - from));
+    REQUIRE (rms > 0.1);
+
+    // Die Gegenrichtung (-24 Halbtoene, 0,25x): Produkt 0,0625.
+    const auto shorter = PreRenderCache::render (buf, kSampleRate, -24.0, 0.25, 0);
+    REQUIRE (shorter.buffer.getNumSamples() == (int) std::lround ((double) sourceLength * 0.25));
+    REQUIRE (allFinite (shorter.buffer));
+    REQUIRE (peakMagnitude (shorter.buffer) > 0.1);
+}

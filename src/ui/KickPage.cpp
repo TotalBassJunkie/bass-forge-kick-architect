@@ -129,6 +129,8 @@ KickVisualizer::KickVisualizer (PluginProcessor& processor)
 
 void KickVisualizer::refresh()
 {
+    ++refreshCounter;
+
     snapshot   = proc.captureState();
     kickLength = juce::jmax (0.05, proc.getKickLengthSeconds());
     beatLength = juce::jmax (0.02, proc.getBeatLengthSeconds());
@@ -834,8 +836,9 @@ KickPage::KickPage (PluginProcessor& processor)
     bpmBar.setValue (proc.getBpm(), juce::dontSendNotification);
     bpmBar.onValueChange = [this]
     {
+        // M18: das Tempo sofort setzen, den Visualiser erst im naechsten Tick lesen.
         proc.setBpm (bpmBar.getValue());
-        vis->refresh();
+        visualizerDirty = true;
         repaint (transportArea);
     };
     addAndMakeVisible (bpmBar);
@@ -1004,6 +1007,8 @@ void KickPage::syncFromProcessor()
     if (vis != nullptr)
         vis->refresh();
 
+    visualizerDirty = false;
+
     bpmBar.setValue (proc.getBpm(), juce::dontSendNotification);
     bpmBar.repaint();
 
@@ -1060,6 +1065,18 @@ void KickPage::slotCardClearRequested (int slot)
 void KickPage::slotCardChanged (int slot)
 {
     juce::ignoreUnused (slot);
+
+    // M18: nur vormerken. Ein Regler-Zug schickt viele Ereignisse; jedes davon
+    // las den ganzen Zustand (`captureState()`). Der Timer arbeitet das Flag ab.
+    visualizerDirty = true;
+}
+
+void KickPage::flushPendingUpdates()
+{
+    if (! visualizerDirty)
+        return;
+
+    visualizerDirty = false;
 
     if (vis != nullptr)
         vis->refresh();

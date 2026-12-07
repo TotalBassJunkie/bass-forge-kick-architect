@@ -6,10 +6,12 @@
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 #include <memory>
 #include <new>
 #include <vector>
 
+#include "fx/dsp/Biquad.h"
 #include "fx/modules/MultibandModule.h"
 
 using namespace bfka;
@@ -468,4 +470,47 @@ TEST_CASE ("Multiband: LINEAR live umschalten meldet 256 Samples und bleibt endl
     }
 
     REQUIRE (module->latencySamples() == 0);
+}
+
+// =========================================================================
+// Audit M11: designBiquad-Guards und NaN in setParam
+// =========================================================================
+TEST_CASE ("Biquad M11: ungueltige Eingaben liefern die Identitaet", "[fx][multiband][audit]")
+{
+    const auto nan = std::numeric_limits<double>::quiet_NaN();
+
+    const auto isIdentity = [] (const dsp::BiquadCoeffs& c)
+    {
+        return c.b0 == 1.0 && c.b1 == 0.0 && c.b2 == 0.0 && c.a1 == 0.0 && c.a2 == 0.0;
+    };
+
+    REQUIRE (isIdentity (dsp::designBiquad (dsp::BiquadKind::lowPass, 0.0, 1000.0, 0.7, 0.0)));
+    REQUIRE (isIdentity (dsp::designBiquad (dsp::BiquadKind::lowPass, -48000.0, 1000.0, 0.7, 0.0)));
+    REQUIRE (isIdentity (dsp::designBiquad (dsp::BiquadKind::lowPass, nan, 1000.0, 0.7, 0.0)));
+    REQUIRE (isIdentity (dsp::designBiquad (dsp::BiquadKind::lowPass, 48000.0, nan, 0.7, 0.0)));
+    REQUIRE (isIdentity (dsp::designBiquad (dsp::BiquadKind::peaking, 48000.0, 1000.0, nan, 0.0)));
+    REQUIRE (isIdentity (dsp::designBiquad (dsp::BiquadKind::peaking, 48000.0, 1000.0, 0.7, nan)));
+
+    // Sehr kleine Rate: kein UB durch clamp (lo > hi), Koeffizienten bleiben endlich.
+    const auto tiny = dsp::designBiquad (dsp::BiquadKind::lowPass, 5.0, 1000.0, 0.7, 0.0);
+    REQUIRE (std::isfinite (tiny.b0));
+    REQUIRE (std::isfinite (tiny.a1));
+
+    // Gueltige Eingabe bleibt unveraendert wirksam (kein Identitaets-Fallback).
+    const auto valid = dsp::designBiquad (dsp::BiquadKind::lowPass, 48000.0, 1000.0, 0.7071, 0.0);
+    REQUIRE_FALSE (isIdentity (valid));
+}
+
+TEST_CASE ("Multiband M11: NaN in setParam wird verworfen", "[fx][multiband][audit]")
+{
+    MultibandModule module;
+
+    module.setParam (2, 300.0f);
+    REQUIRE_THAT (module.getParam (2), WithinAbs (300.0f, 1.0e-6f));
+
+    module.setParam (2, std::numeric_limits<float>::quiet_NaN());
+    REQUIRE_THAT (module.getParam (2), WithinAbs (300.0f, 1.0e-6f));
+
+    module.setParam (2, std::numeric_limits<float>::infinity());
+    REQUIRE_THAT (module.getParam (2), WithinAbs (300.0f, 1.0e-6f));
 }

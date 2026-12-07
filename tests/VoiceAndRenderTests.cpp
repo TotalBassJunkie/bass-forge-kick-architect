@@ -3,7 +3,10 @@
 
 #include <juce_audio_basics/juce_audio_basics.h>
 
+#include <atomic>
 #include <cmath>
+#include <limits>
+#include <thread>
 
 #include "engine/KickRenderer.h"
 #include "engine/SampleVoice.h"
@@ -1003,4 +1006,185 @@ TEST_CASE ("Ein zweiter noteOn startet den Kick neu", "[engine][render]")
     // Beide Durchlaeufe klingen identisch (frischer Start bei 0).
     REQUIRE_THAT (second.getSample (0, 4800), WithinAbs (first.getSample (0, 4800), 1.0e-9f));
     REQUIRE_THAT (second.getSample (0, 4800), WithinAbs (1.0f, 1.0e-6f));
+}
+
+// ---------------------------------------------------------------------------
+// Audit M1: Einstellungen und Autogain-Rampe sind von aussen thread-sicher
+// ---------------------------------------------------------------------------
+TEST_CASE ("M1: setRenderSettings fasst die laufende Autogain-Rampe nicht an", "[engine][render][autogain][audit]")
+{
+    auto source = makeConstantSource (1, kSampleRate, 1.0, 0.5f);
+
+    KickRenderer renderer;
+    prepareRenderer (renderer, false, true);
+
+    renderer.setSlot (0, &source, kSampleRate, VoiceSettings());
+    renderer.noteOn();
+
+    {
+        juce::AudioBuffer<float> warmup (2, 24000);
+        warmup.clear();
+        renderInBlocks (renderer, warmup, 24000);
+    }
+
+    REQUIRE_THAT (renderer.autoGainLinear(), WithinAbs (2.0, 1.0e-3));
+
+    // Autogain aus: der Setter darf den Rampenzustand des Audio-Threads nicht
+    // schreiben, er hinterlaesst nur den Wunsch.
+    auto settings = renderer.renderSettings();
+    settings.autoGain = false;
+    renderer.setRenderSettings (settings);
+
+    REQUIRE_THAT (renderer.autoGainLinear(), WithinAbs (2.0, 1.0e-3));
+    REQUIRE_THAT (renderer.autoGainTargetLinear(), WithinAbs (1.0, 1.0e-6));
+
+    // Der Audio-Thread uebernimmt den Wunsch am Blockanfang und rampt (20 ms).
+    renderer.noteOn();
+
+    juce::AudioBuffer<float> target (2, 4800);
+    target.clear();
+    renderInBlocks (renderer, target, 4800);
+
+    REQUIRE_THAT (renderer.autoGainLinear(), WithinAbs (1.0, 1.0e-6));
+    REQUIRE_THAT (target.getSample (0, 4000), WithinAbs (0.5f, 1.0e-6f));
+}
+
+TEST_CASE ("M1: Einstellungen aus einem zweiten Thread waehrend des Renderns", "[engine][render][autogain][audit]")
+{
+    auto source = makeConstantSource (1, kSampleRate, 2.0, 0.5f);
+
+    KickRenderer renderer;
+    prepareRenderer (renderer, false, true);
+
+    renderer.setSlot (0, &source, kSampleRate, VoiceSettings());
+
+    std::atomic<bool> stop { false };
+
+    std::thread writer ([&renderer, &stop]
+    {
+        auto toggle = false;
+
+        while (! stop.load())
+        {
+            RenderSettings settings;
+            settings.bpm              = toggle ? 90.0 : 180.0;
+            settings.cutToOneBeat     = false;
+            settings.autoGain         = toggle;
+            settings.autoGainTargetDb = toggle ? -6.0f : 0.0f;
+
+            renderer.setRenderSettings (settings);
+            toggle = ! toggle;
+        }
+    });
+
+    auto finite = true;
+
+    for (int kick = 0; kick < 20; ++kick)
+    {
+        renderer.noteOn();
+
+        juce::AudioBuffer<float> target (2, 4800);
+        target.clear();
+        renderInBlocks (renderer, target, 4800);
+
+        for (int n = 0; n < target.getNumSamples(); ++n)
+            if (! std::isfinite (target.getSample (0, n)))
+                finite = false;
+    }
+
+    stop.store (true);
+    writer.join();
+
+    REQUIRE (finite);
+    REQUIRE (std::isfinite (renderer.autoGainLinear()));
+}
+
+// ---------------------------------------------------------------------------
+// Audit M2: Bloecke groesser als die vorbereitete Blockgroesse
+// ---------------------------------------------------------------------------
+TEST_CASE ("M2: Block 1024 bei prepared 128 wird lueckenlos gerendert", "[engine][render][audit]")
+{
+    auto source = makeConstantSource (1, kSampleRate, 1.0, 1.0f);
+
+    KickRenderer renderer;
+    prepareRenderer (renderer, false, false);          // prepared mit kBlockSize = 128
+
+    renderer.setSlot (0, &source, kSampleRate, VoiceSettings());
+    renderer.noteOn();
+
+    juce::AudioBuffer<float> target (2, 1024);
+    target.clear();
+
+    // Ein einziger Aufruf mit dem ganzen Block (JUCE garantiert keine Blockgroesse).
+    renderer.renderNextBlock (target, 0, 1024);
+
+    for (int n = 200; n < 1024; ++n)
+        REQUIRE_THAT (target.getSample (0, n), WithinAbs (1.0f, 1.0e-6f));
+
+    // Auch die Position im Ziel stimmt (Start mit Versatz).
+    juce::AudioBuffer<float> shifted (2, 1500);
+    shifted.clear();
+    renderer.noteOn();
+    renderer.renderNextBlock (shifted, 300, 1024);
+
+    REQUIRE (shifted.getSample (0, 299) == 0.0f);
+    REQUIRE_THAT (shifted.getSample (0, 300 + 1023), WithinAbs (1.0f, 1.0e-6f));
+}
+
+// ---------------------------------------------------------------------------
+// Audit M3: NaN/Inf in VoiceSettings
+// ---------------------------------------------------------------------------
+TEST_CASE ("M3: NaN in VoiceSettings schaltet die Voice nicht stumm und schreibt kein NaN",
+           "[engine][render][audit]")
+{
+    const auto nan = std::numeric_limits<double>::quiet_NaN();
+    const auto inf = std::numeric_limits<double>::infinity();
+
+    auto source = makeConstantSource (1, kSampleRate, 0.5, 1.0f);
+
+    // Alle Felder nicht endlich ausser dem Pegel: die Voice faellt auf die
+    // Werkswerte zurueck und klingt weiter.
+    {
+        VoiceSettings broken;
+        broken.pitchSemitones          = nan;
+        broken.stretchFactor           = nan;
+        broken.trimStartSeconds        = nan;
+        broken.trimEndSeconds          = inf;
+        broken.positionSeconds         = nan;
+        broken.fadeIn.lengthSeconds    = nan;
+        broken.fadeOut.lengthSeconds   = nan;
+        broken.fadeIn.shapeAmount      = std::numeric_limits<float>::quiet_NaN();
+
+        KickRenderer renderer;
+        prepareRenderer (renderer, false, false);
+        renderer.setSlot (0, &source, kSampleRate, broken);
+        renderer.noteOn();
+
+        juce::AudioBuffer<float> target (2, 4800);
+        target.clear();
+        renderInBlocks (renderer, target, 4800);
+
+        for (int n = 0; n < target.getNumSamples(); ++n)
+            REQUIRE (std::isfinite (target.getSample (0, n)));
+
+        REQUIRE_THAT (target.getSample (0, 2400), WithinAbs (1.0f, 1.0e-6f));
+    }
+
+    // NaN-Pegel: stumm, aber nie NaN im Ziel.
+    {
+        VoiceSettings broken;
+        broken.gainLinear = std::numeric_limits<float>::quiet_NaN();
+
+        KickRenderer renderer;
+        prepareRenderer (renderer, false, false);
+        renderer.setSlot (0, &source, kSampleRate, broken);
+        renderer.noteOn();
+
+        juce::AudioBuffer<float> target (2, 4800);
+        target.clear();
+        renderInBlocks (renderer, target, 4800);
+
+        for (int n = 0; n < target.getNumSamples(); ++n)
+            REQUIRE (target.getSample (0, n) == 0.0f);
+    }
 }

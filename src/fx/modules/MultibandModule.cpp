@@ -153,6 +153,11 @@ void MultibandModule::setParam (int index, float value)
     if (index < 0 || index >= (int) numParams)
         return;
 
+    // M11: NaN/Inf verwerfen (jlimit ist NaN-blind und der Wert ginge sonst
+    // ungeprueft in die Koeffizientenberechnung).
+    if (! std::isfinite (value))
+        return;
+
     const auto& desc = descriptors[(size_t) index];
     const float clamped = juce::jlimit (desc.minValue, desc.maxValue, value);
 

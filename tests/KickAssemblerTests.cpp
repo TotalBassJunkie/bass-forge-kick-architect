@@ -329,3 +329,29 @@ TEST_CASE ("Assembler + keepPitch: Grundton unveraendert bei Stretch, Laenge unv
     REQUIRE (repitched.crossings >= 90);
     REQUIRE (repitched.lateRms < 0.01 * repitched.earlyRms);
 }
+
+// ---------------------------------------------------------------------------
+// Audit M5: Fade-Laengen beziehen sich auf die getrimmte Laenge
+// ---------------------------------------------------------------------------
+TEST_CASE ("Assembler M5: trimstart=50, fadein=50 -> halbe Restlaenge", "[engine][assembler][audit]")
+{
+    KickState state;
+    state.setParam ("l0_trimstart", 0.5f);   // 50 %
+    state.setParam ("l0_fadein", 0.5f);      // 50 %
+    state.setParam ("l0_fadeout", 0.25f);    // 25 %
+
+    const auto settings = KickAssembler::voiceSettingsForSlot (state, 0, 2.0);
+
+    // Fenster = 50 % von 2 s = 1 s; Fade-In = 50 % davon, Fade-Out = 25 %.
+    REQUIRE_THAT (settings.trimStartSeconds, WithinAbs (1.0, 1.0e-6));
+    REQUIRE_THAT (settings.fadeIn.lengthSeconds, WithinAbs (0.5, 1.0e-6));
+    REQUIRE_THAT (settings.fadeOut.lengthSeconds, WithinAbs (0.25, 1.0e-6));
+
+    // Mit Trim-Ende: Fenster 25 %..75 % = 1 s.
+    state.setParam ("l1_trimstart", 0.25f);
+    state.setParam ("l1_trimend", 0.75f);
+    state.setParam ("l1_fadein", 1.0f);
+
+    const auto windowed = KickAssembler::voiceSettingsForSlot (state, 1, 2.0);
+    REQUIRE_THAT (windowed.fadeIn.lengthSeconds, WithinAbs (1.0, 1.0e-6));
+}

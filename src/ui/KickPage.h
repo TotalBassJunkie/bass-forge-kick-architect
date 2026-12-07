@@ -67,6 +67,9 @@ public:
     /** Liest Zustand, Huellen und Laengen neu (Message-Thread). */
     void refresh();
 
+    /** Anzahl der bisherigen `refresh()`-Aufrufe (Diagnose/Test, M18). */
+    int refreshCount() const noexcept { return refreshCounter; }
+
     void     setViewMode (ViewMode newMode);
     ViewMode viewMode() const noexcept { return mode; }
 
@@ -116,6 +119,8 @@ private:
 
     /** Startzeit der Ablaufanzeige (0 = ruht). */
     double flashStartMs = 0.0;
+
+    int refreshCounter = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (KickVisualizer)
 };
@@ -175,6 +180,16 @@ public:
     /** Taktzeit des Timers (Hz); Tests koennen sie erhoehen. */
     void setRefreshRateHz (int hz);
 
+    /**
+     * M18: arbeitet vorgemerkte Anzeige-Aktualisierungen ab (Visualiser).
+     * Regler-Ziehen und BPM setzen nur ein Flag; hoechstens ein
+     * `captureState()` je Timer-Tick statt eines je Drag-Ereignis.
+     */
+    void flushPendingUpdates();
+
+    /** Wartet ein Visualiser-Refresh auf den naechsten Tick? (Diagnose/Test) */
+    bool hasPendingVisualizerRefresh() const noexcept { return visualizerDirty; }
+
 private:
     void timerCallback() override;
 
@@ -230,6 +245,9 @@ private:
 
     /** Zeitpunkt der letzten Statusmeldung (die Zeile raeumt sich selbst). */
     double statusSetMs = 0.0;
+
+    /** M18: Visualiser neu lesen, sobald der Timer tickt. */
+    bool visualizerDirty = false;
 
     bool   loopEnabled = false;
     double lastTriggerMs = 0.0;

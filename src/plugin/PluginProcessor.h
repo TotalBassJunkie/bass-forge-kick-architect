@@ -71,6 +71,12 @@ public:
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
     void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) override;
 
+    /**
+     * M13: Bypass eines Instruments mit gemeldeter Latenz. Der JUCE-Standard
+     * assertet bei Latenz > 0; hier ist der Ausgang stumm.
+     */
+    void processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) override;
+
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
 
@@ -187,6 +193,9 @@ public:
     /** Modulzeiger fuer Diagnose und Spezial-Editoren (nullptr = unbekannter Typ). */
     FxModule* getModule (int slot) { return fxChain.moduleAt (slot); }
     const FxModule* getModule (int slot) const { return fxChain.moduleAt (slot); }
+
+    /** Aufgeloester Content-Root (Konstruktor, M16; Diagnose/Test). */
+    juce::File getContentRoot() const { return contentRoot; }
 
     /** Letzte gespielte MIDI-Note (Anzeige/Test). */
     int getLastNote() const noexcept { return lastNote.load(); }

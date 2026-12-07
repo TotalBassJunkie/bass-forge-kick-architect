@@ -31,6 +31,13 @@ PluginProcessor::PluginProcessor()
     // ueberschrieben; so gibt es nur ein Schema fuer den Gesamt-Zustand (B-143).
     extraState = KickState{}.toValueTree();
 
+    // M16: Content-Root hier aufloesen (Message-Thread beim Instanziieren).
+    // `prepareToPlay()` laeuft je nach Host-Wrapper nicht auf dem Message-Thread
+    // und soll keine Dateisystem-Zugriffe (`isDirectory()`) machen.
+    contentRoot = defaultContentRoot();
+    log::i ("Content-Root: " + contentRoot.getFullPathName()
+            + (contentRoot.isDirectory() ? " (vorhanden)" : " (fehlt)"));
+
     // K2: Host-Automation der FX-Proxy-Parameter auf die Module spiegeln.
     const auto& registry = ParameterRegistry::get();
 
@@ -92,14 +99,15 @@ void PluginProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     sidechainInput.clear();
 
     // Kette aus dem Zustand bauen und die Latenz an den Host melden (B-143).
+    //
+    // M16 (bewusst unveraendert): Der Kettenbau allokiert, und `setLatencySamples()`
+    // ruft bei geaenderter Latenz `updateHostDisplay()`. Der Host liest die
+    // Latenz direkt nach `prepareToPlay()`; sie jetzt nur ueber einen
+    // AsyncUpdater zu setzen, wuerde ihm erst einmal 0 melden. Das exakte
+    // Threading des VST3-Wrappers (JUCE 8.0.7) ist am Quelltext nicht belegt,
+    // `prepareToPlay()` ist aber ausdruecklich nicht echtzeitkritisch.
+    // Dateisystem-Zugriffe sind dagegen entfernt (Content-Root im Konstruktor).
     rebuildEngineChain();
-
-    if (contentRoot == juce::File())
-    {
-        contentRoot = defaultContentRoot();
-        log::i ("Content-Root: " + contentRoot.getFullPathName()
-                + (contentRoot.isDirectory() ? " (vorhanden)" : " (fehlt)"));
-    }
 
     log::d ("prepareToPlay: " + juce::String (sampleRate) + " Hz, "
             + juce::String (samplesPerBlock) + " Samples");
@@ -220,7 +228,6 @@ double PluginProcessor::getTailLengthSeconds() const
 void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
-    juce::ignoreUnused (midi);
 
     // Nur den Ausgangsbus beschreiben. Mit aktivem Sidechain traegt `buffer`
     // vorne die Eingangs- und danach die Ausgangskanaele; ein `clear()` auf dem
@@ -317,8 +324,49 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         }
     }
 
-    // 1) Kick rendern (additiv).
-    renderer.renderNextBlock (outBuffer, 0, numSamples);
+    // 1) Kick rendern (additiv) und MIDI sample-genau einhaengen (M14).
+    //
+    // Jede Note-On startet den Kick neu - an ihrem Sample-Offset im Block, nicht
+    // erst im Folgeblock: bis zum Event wird der laufende Kick weitergerendert,
+    // dann `noteOn()`, danach der Rest. Ereignisse sind nach Zeit sortiert.
+    {
+        int renderedUpTo = 0;
+
+        const auto renderUpTo = [this, &outBuffer, &renderedUpTo, numSamples] (int position)
+        {
+            const auto target = juce::jlimit (0, numSamples, position);
+
+            if (target > renderedUpTo)
+            {
+                renderer.renderNextBlock (outBuffer, renderedUpTo, target - renderedUpTo);
+                renderedUpTo = target;
+            }
+        };
+
+        for (const auto meta : midi)
+        {
+            const auto message = meta.getMessage();
+
+            if (message.isNoteOn())
+            {
+                renderUpTo (meta.samplePosition);
+                lastNote.store (message.getNoteNumber());
+                renderer.noteOn();
+            }
+            else if (message.isAllNotesOff() || message.isAllSoundOff())
+            {
+                renderUpTo (meta.samplePosition);
+                lastNote.store (-1);
+                renderer.allNotesOff();
+            }
+        }
+
+        renderUpTo (numSamples);
+
+        // Das Instrument erzeugt kein MIDI; verarbeitete Ereignisse nicht
+        // weiterreichen.
+        midi.clear();
+    }
 
     // 2) FX-Kette (in-place, Module in Reihenfolge, optional mit Sidechain).
     if (fxChain.numModules() > 0)
@@ -330,23 +378,35 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     if (! juce::approximatelyEqual (gain, 1.0f))
         outBuffer.applyGain (0, numSamples, gain);
 
-    // 4) MIDI: jede Note-On startet den Kick neu.
-    for (const auto meta : midi)
-    {
-        const auto message = meta.getMessage();
-
-        if (message.isNoteOn())
-        {
-            lastNote.store (message.getNoteNumber());
-            renderer.noteOn();
-        }
-        else if (message.isAllNotesOff() || message.isAllSoundOff())
-        {
-            lastNote.store (-1);
-        }
-    }
-
     // Sample-Zaehler fuer die Tempo-Drosselung (B-83b), audio-thread-lokal.
+    totalSamplesProcessed.fetch_add ((juce::int64) buffer.getNumSamples(),
+                                     std::memory_order_relaxed);
+}
+
+void PluginProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+{
+    // M13: Der Standard (`AudioProcessor::processBypassed`) loest bei gemeldeter
+    // Latenz > 0 ein `jassert` aus und leert nur die Kanaele hinter dem
+    // Haupt-Eingang. Das Plug-in ist ein Instrument: bypassed ist der Ausgang
+    // stumm (der Kick wird nicht gespielt, die Kette nicht gerechnet). Es gibt
+    // kein Nutzsignal, das gegenueber der gemeldeten Latenz versetzt werden
+    // koennte; ein Eingangssignal wird bewusst nicht durchgereicht.
+    //
+    // Nur den Ausgangsbus leeren: der Sidechain-Eingang teilt sich den Buffer.
+    auto outBuffer = getBusBuffer (buffer, false, 0);
+
+    if (outBuffer.getNumChannels() == 0 || outBuffer.getNumSamples() == 0)
+        buffer.clear();
+    else
+        outBuffer.clear();
+
+    midi.clear();
+
+    // Ein laufender Kick wird beendet, damit er beim Wiedereinschalten nicht
+    // mitten im Verlauf weiterklingt.
+    renderer.allNotesOff();
+    sidechainActive.store (false, std::memory_order_relaxed);
+
     totalSamplesProcessed.fetch_add ((juce::int64) buffer.getNumSamples(),
                                      std::memory_order_relaxed);
 }
