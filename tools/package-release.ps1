@@ -95,11 +95,10 @@ try {
     [System.IO.Compression.ZipFile]::CreateFromDirectory($staging, $zipPath,
         [System.IO.Compression.CompressionLevel]::Optimal, $false)
 
-    # Pruefsummen: ZIP plus die beiden Einzelartefakte, damit sich auch die
-    # ungepackten Dateien pruefen lassen.
+    # Pruefsummen: nur das ZIP; die Standalone-EXE wird nicht nach release kopiert.
     $sumFile = Join-Path $releaseDir 'SHA256SUMS.txt'
     $lines = @()
-    foreach ($entry in @($zipPath, $standaloneExe)) {
+    foreach ($entry in @($zipPath) | Where-Object { Test-Path $_ }) {
         $hash = (Get-FileHash -Path $entry -Algorithm SHA256).Hash.ToLowerInvariant()
         $lines += ("{0}  {1}" -f $hash, (Split-Path -Leaf $entry))
     }

@@ -14,7 +14,7 @@ namespace bfka
 /**
  * Registry der FX-Modultypen (Singleton).
  *
- * Der Konstruktor registriert alle neun Typen mit `PassThroughModule` als
+ * Der Konstruktor registriert alle zehn Typen mit `PassThroughModule` als
  * Platzhalter. Die echten Module ersetzen ihren Eintrag spaeter einmalig beim
  * Start:
  *

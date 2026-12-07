@@ -180,7 +180,7 @@ target_link_libraries(BFKA_Tests PRIVATE
 target_compile_features(BFKA_Tests PRIVATE cxx_std_20)
 
 if (MSVC)
-    target_compile_options(BFKA_Tests PRIVATE /MP /bigobj)
+    target_compile_options(BFKA_Tests PRIVATE /MP /bigobj /utf-8)
 endif()
 
 add_test(NAME BFKA_UnitTests COMMAND BFKA_Tests)

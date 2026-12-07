@@ -152,7 +152,6 @@ private:
     double smoothingCoefficient (int numSamples, double timeMs) const noexcept;
 
     void createEngines();
-    void deleteEngines();
     void reprepareEngines();
     void rebuildKernel (bool synchronous);
     void loadKernelIntoEngines (IrKernel& kernel);

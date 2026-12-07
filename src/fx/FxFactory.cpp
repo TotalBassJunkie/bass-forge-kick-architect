@@ -23,7 +23,7 @@ FxFactory& FxFactory::get()
 
 FxFactory::FxFactory()
 {
-    // Platzhalter-Registrierung aller neun Typen. Die echten Module ersetzen
+    // Platzhalter-Registrierung aller zehn Typen. Die echten Module ersetzen
     // diese Eintraege per registerType(); die Reihenfolge hier ist die
     // Anzeige-Reihenfolge in availableTypes().
     registerType (FxType::filters,         [] { return std::make_unique<FiltersModule>(); });

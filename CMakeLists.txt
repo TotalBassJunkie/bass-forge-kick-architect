@@ -307,7 +307,7 @@ target_link_libraries(BassForgeKickArchitect
     )
 
 if (MSVC)
-    target_compile_options(BassForgeKickArchitect PRIVATE /MP /bigobj)
+    target_compile_options(BassForgeKickArchitect PRIVATE /MP /bigobj /utf-8)
     target_compile_definitions(BassForgeKickArchitect PRIVATE _USE_MATH_DEFINES NOMINMAX)
 endif()
 

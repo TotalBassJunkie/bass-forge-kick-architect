@@ -72,3 +72,6 @@ manual*.txt
 # darf nicht mitgeliefert werden. Nur der Hinweis bleibt im Repo.
 resources/fonts/local/*
 !resources/fonts/local/README.md
+
+# Editier-Reste
+*.tmpdir/

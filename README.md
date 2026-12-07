@@ -56,8 +56,9 @@ VST3-Instrument und als Standalone-Anwendung fuer Windows x64 (C++20, JUCE 8).
   "Style-Regeln noch nicht an die Library gebunden"; `StyleModel` und
   `UserStyles` werden der Sidebar nicht uebergeben, `RandomizerEngine` und
   `ChaosEngine` laufen nur in Tests.
-* ALIGN/PHASE ALIGN, KEY-TRACK, MIDI-Modi, Undo und `FOLLOW DAW` liegen als
+* ALIGN/PHASE ALIGN, KEY-TRACK, MIDI-Modi und `FOLLOW DAW` liegen als
   getestete Bausteine vor, sind aber noch nicht in Prozessor und UI verdrahtet.
+* Undo/Redo ist in Prozessor und Editor verdrahtet (Strg+Z / Strg+Shift+Z).
 * Das Einbetten von Samples ins Preset ist als `PresetWriteOptions` vorhanden
   und getestet, aber im Speichern-Dialog noch nicht als Schalter auswaehlbar.
 * Kein VST2, kein AAX, keine macOS-Version; keine mitgelieferten Samples und
@@ -112,8 +113,8 @@ Das Test-Binary liegt unter
 (Release entsprechend unter `Release\...`). Einzelne Gruppen in PowerShell
 quotieren: `...\BFKA_Tests.exe '[ui]'`.
 
-Stand aus `docs/PROGRESS.md` (Nacht-Lauf, 2026-11-18): **504 Testfaelle**,
-**540.847 Assertions**, Debug gruen. Release ist mit **439 Testfaellen** gruen
+Stand aus `docs/PROGRESS.md` (Nacht-Lauf, 2026-11-18): **588 Testfaelle** /
+**587631 Assertions** (Debug) gruen. Release ist mit **439 Testfaellen** gruen
 gemessen; danach kamen nur Testdateien dazu.
 
 ---

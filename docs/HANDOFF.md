@@ -318,3 +318,7 @@ installer       Inno-Setup-Skript
 5. Commit `feat(<bereich>): <was> [B-xx]` bzw. `fix(...)`, `test(...)`,
    `docs(...)`; danach Push auf `origin/main`, CI grün.
 6. `docs/PROGRESS.md` und – bei neuen Verträgen – `docs/specs/*` fortschreiben.
+
+## Audit 2026-11-18
+
+Befunde: `docs/AUDIT-HANDOFF-2026-11-18.md`. Alle KRITISCH/HOCH/MITTEL-Punkte sind behoben (Commits d219998..b90edbe). NIEDRIG-Punkte werden derzeit bearbeitet.

@@ -13,7 +13,8 @@ namespace bfka
  * Zwei ziehbare Grenzen teilen die logarithmische Frequenzachse (20 Hz …
  * 12 kHz) in Low / Mid / High; die linke Grenze ist `x1` (20…1000 Hz), die
  * rechte `x2` (500…12000 Hz). Ziehen schreibt sofort in das Modul
- * (`setModuleParam`), die Latenz aendert sich dabei nicht.
+ * (`setModuleParam`), die Latenz aendert sich dabei (LINEAR) und wird ueber
+ * `PluginProcessor::refreshFxLatencyIfChanged` dem Host nachgemeldet.
  *
  * Rechts der Grafik zeigen drei Balken den Regelweg je Band
  * (`MultibandModule::bandGainDb`), damit man sieht, was das Modul gerade tut.

@@ -76,9 +76,6 @@ private:
     /** Beschriftet und sperrt die Seitensteuerung passend zur Seite (B-151). */
     void updatePageControls();
 
-    /** Sucht den Parameterindex zur Kennung; -1 wenn unbekannt. */
-    int paramIndexFor (const juce::String& id) const;
-
     PluginProcessor& proc;
     Listener&        cardOwner;
     int              moduleSlot = 0;

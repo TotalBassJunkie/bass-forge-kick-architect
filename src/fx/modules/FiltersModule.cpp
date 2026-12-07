@@ -227,7 +227,6 @@ void FiltersModule::updateCoefficients (const BlockParams& params)
 
     activeStages = 0;
     activeNotches = 0;
-    bypassFilters = false;
 
     if (params.type == FilterType::phaser)
     {

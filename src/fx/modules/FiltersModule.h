@@ -100,7 +100,6 @@ private:
 
     std::array<Biquad, (size_t) kMaxStages> filters;
     int    activeStages = 0;
-    bool   bypassFilters = false;
 
     // Allpass-Kaskade fuer den Phaser
     std::array<Biquad, (size_t) kMaxPhaserNotches> allpasses;
