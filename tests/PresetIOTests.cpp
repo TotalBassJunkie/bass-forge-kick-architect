@@ -181,6 +181,28 @@ TEST_CASE ("Preset: fehlende Endung und unbekannte Wurzel", "[preset]")
     CHECK_FALSE (PresetIO::loadKickPreset (temp.file ("fehlt.bfkapreset"), error).has_value());
 }
 
+TEST_CASE ("Preset: version=99 liefert eine Warnung (N9)", "[preset]")
+{
+    TempDirectory temp;
+
+    KickState state;
+    auto info = makeInfo();
+    juce::String error;
+
+    const auto file = temp.file ("zukunft.bfkapreset");
+    REQUIRE (PresetIO::saveKickPreset (file, state, info, error));
+
+    // Root-Version auf 99 setzen (erstes Vorkommen ist das Wurzelattribut).
+    auto text = file.loadFileAsString();
+    text = text.replaceFirstOccurrenceOf ("version=\"1\"", "version=\"99\"");
+    REQUIRE (file.replaceWithText (text));
+
+    const auto data = PresetIO::loadKickPreset (file, error);
+    REQUIRE (data.has_value());
+    REQUIRE (data->warnings.size() == 1);
+    CHECK (data->warnings[0].contains ("99"));
+}
+
 TEST_CASE ("Preset: Modul-Preset Roundtrip", "[preset]")
 {
     TempDirectory temp;

@@ -366,6 +366,15 @@ bool PresetManagerOverlay::renameSelected (const juce::String& newName, juce::St
         return false;
     }
 
+    // N32: ein leerer Name wuerde sonst still als "preset" umbenennen. Die Pruefung
+    // sitzt hier, weil activateRename() ueber diesen Einstieg laeuft.
+    if (newName.trim().isEmpty())
+    {
+        error = "Name fehlt.";
+        setStatus (error, true);
+        return false;
+    }
+
     juce::String localError;
 
     if (! managerRef.rename (selected, newName, localError))

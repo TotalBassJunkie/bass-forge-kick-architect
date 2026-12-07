@@ -350,7 +350,8 @@ bool StyleModel::parseFromJson (const juce::String& jsonText, juce::String& erro
                     const auto name  = properties.getName (i).toString();
                     const auto value = asFloat (properties.getValueAt (i), -1.0f);
 
-                    if (name.isNotEmpty() && value > 0.0f)
+                    // Gewicht 0 ist gueltig ("nie waehlen", N5); nur negative/ungueltige fallen weg.
+                    if (name.isNotEmpty() && value >= 0.0f)
                         pool.fileWeights[name] = value;
                 }
             }

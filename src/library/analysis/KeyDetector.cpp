@@ -267,9 +267,11 @@ namespace bfka
         const double meanScore = (scoreCount > 0) ? scoreSum / (double) scoreCount : 0.0;
 
         // 5. Confidence: Vorsprung der Spitze vor dem Mittelfeld.
-        const double confidence = juce::jlimit (0.0, 1.0,
-                                                (bestScore - meanScore)
-                                                  / juce::jmax (1.0e-9, bestScore));
+        // Bei Miniatur-Scores (N7) kein Vorsprung: sonst wuerde Division durch 1e-9
+        // beliebige Reste auf nahe 1.0 aufblasen.
+        const double confidence = (bestScore > 1.0e-6)
+            ? juce::jlimit (0.0, 1.0, (bestScore - meanScore) / bestScore)
+            : 0.0;
 
         const bool found = (chromaSum > 0.0) && confidence > 0.05;
 

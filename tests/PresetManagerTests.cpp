@@ -236,6 +236,28 @@ TEST_CASE ("Preset-Overlay: Zeilen und Auswahl", "[ui][manager]")
     CHECK (o.rowCount() == 4);
 }
 
+TEST_CASE ("Preset-Overlay: leerer Name -> Datei unveraendert (N32)", "[ui][manager]")
+{
+    JuceGuiScope guiScope;
+
+    TempDirectory temp;
+    PresetManager m (makePresetFolder (temp));
+
+    PresetManagerOverlay o (m);
+
+    o.selectRow (0);
+    const auto before = o.rowName (0);
+
+    juce::String error;
+    REQUIRE_FALSE (o.renameSelected ("   ", error));
+    CHECK (error.isNotEmpty());
+
+    CHECK (o.rowName (0) == before);
+    CHECK (temp.file ("Alpha.bfkapreset").existsAsFile());
+    CHECK_FALSE (temp.file ("preset.bfkapreset").existsAsFile());
+    CHECK (m.size() == 3);
+}
+
 TEST_CASE ("Preset-Overlay: rendert und Escape", "[ui][manager]")
 {
     JuceGuiScope guiScope;

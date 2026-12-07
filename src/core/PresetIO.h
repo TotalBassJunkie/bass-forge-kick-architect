@@ -39,6 +39,7 @@ struct PresetData
     PresetInfo   info;
     KickState    state;     ///< nur bei Kick-Presets gefuellt
     FxModuleState module;   ///< nur bei Modul-Presets gefuellt
+    juce::StringArray warnings; ///< Hinweise beim Lesen, z. B. neuere Schema-Version (N9)
 };
 
 /**

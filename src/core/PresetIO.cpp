@@ -519,6 +519,11 @@ std::optional<PresetData> PresetIO::fromValueTree (const juce::ValueTree& tree, 
     PresetData data;
     data.info = readHeader (tree);
 
+    // N9: Neuere Schema-Version wird geladen, aber gemeldet (keine stille Annahme).
+    if ((int) tree.getProperty ("version", PresetInfo::schemaVersion) > PresetInfo::schemaVersion)
+        data.warnings.add ("Preset-Version " + tree.getProperty ("version").toString()
+                           + " ist neuer als unterstuetzt (" + juce::String (PresetInfo::schemaVersion) + ").");
+
     if (data.info.isModule)
     {
         auto module = moduleFromValueTree (tree.getChildWithName (kModuleType));

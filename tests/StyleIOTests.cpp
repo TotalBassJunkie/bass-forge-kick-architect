@@ -104,6 +104,24 @@ TEST_CASE ("Style: ungueltige Datei wird abgelehnt", "[core][style]")
     CHECK (error.isNotEmpty());
 }
 
+TEST_CASE ("Style: version=2 wird abgelehnt (N8)", "[core][style]")
+{
+    TempDirectory temp;
+
+    juce::String error;
+    const auto future = temp.file ("zukunft.bfkastyle");
+
+    REQUIRE (future.replaceWithText ("<BFKAStyle version=\"2\" id=\"a\" name=\"b\"/>"));
+
+    REQUIRE_FALSE (StyleIO::load (future, error).has_value());
+    REQUIRE (error.isNotEmpty());
+
+    // Die aktuelle Version bleibt lesbar.
+    const auto current = temp.file ("aktuell.bfkastyle");
+    REQUIRE (current.replaceWithText ("<BFKAStyle version=\"1\" id=\"a\" name=\"b\"/>"));
+    REQUIRE (StyleIO::load (current, error).has_value());
+}
+
 TEST_CASE ("Style: ungueltiger Style wird nicht gespeichert", "[core][style]")
 {
     TempDirectory temp;
@@ -147,6 +165,41 @@ TEST_CASE ("Styles: Ordner-Verwaltung", "[core][style]")
     INFO (error);
     REQUIRE (us.size() == 0);
     CHECK_FALSE (temp.file ("a.bfkastyle").existsAsFile());
+}
+
+TEST_CASE ("Styles: doppelte id und Sortierung (N11)", "[core][style]")
+{
+    TempDirectory temp;
+
+    juce::String error;
+
+    // Zwei Dateien mit gleicher id: scan() nimmt nur einen Eintrag auf.
+    REQUIRE (StyleIO::save (temp.file ("dup1.bfkastyle"), makeStyle ("dup", "Eins"), error));
+    REQUIRE (StyleIO::save (temp.file ("dup2.bfkastyle"), makeStyle ("dup", "Zwei"), error));
+
+    UserStyles us (temp.directory);
+    REQUIRE (us.scan() == 1);
+
+    // addOrReplace haelt die Liste nach Name sortiert.
+    UserStyle zeta;
+    zeta.id   = "z";
+    zeta.name = "Zeta";
+    REQUIRE (us.addOrReplace (zeta, error));
+
+    UserStyle alpha;
+    alpha.id   = "a";
+    alpha.name = "Alpha";
+    REQUIRE (us.addOrReplace (alpha, error));
+
+    REQUIRE (us.entries().size() == 3);
+
+    for (size_t i = 1; i < us.entries().size(); ++i)
+        CHECK (us.entries()[i - 1].name.compareIgnoreCase (us.entries()[i].name) <= 0);
+
+    // Umbenennen eines Eintrags sortiert ebenfalls neu.
+    zeta.name = "Aaron";
+    REQUIRE (us.addOrReplace (zeta, error));
+    CHECK (us.entries().front().id == "z");
 }
 
 TEST_CASE ("Styles: scan liest vorhandene Dateien", "[core][style]")

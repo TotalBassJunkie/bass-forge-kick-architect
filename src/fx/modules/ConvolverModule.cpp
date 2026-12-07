@@ -410,8 +410,12 @@ void ConvolverModule::applyTimeEnvelope (juce::AudioBuffer<float>& ir, double sa
     {
         const int remaining = ir.getNumSamples() - startSamples;
 
+        // N14: Start hinter dem IR-Ende ergibt einen leeren Kernel, nicht die volle IR.
         if (remaining <= 0)
+        {
+            ir.setSize (ir.getNumChannels(), 0);
             return;
+        }
 
         juce::AudioBuffer<float> cropped (ir.getNumChannels(), remaining);
 
@@ -564,6 +568,15 @@ void ConvolverModule::rebuildKernel (bool synchronous)
                        (double) paramTargets[pEnvAttack].load (std::memory_order_relaxed),
                        (double) paramTargets[pEnvHold].load (std::memory_order_relaxed),
                        (double) paramTargets[pEnvRelease].load (std::memory_order_relaxed));
+
+    // Leerer Kernel (Start hinter dem IR-Ende, N14): wie beim Entfernen der IR das neutrale Kernel.
+    if (ir.getNumSamples() <= 0)
+    {
+        processedIrLength   = 0;
+        processedIrChannels = 0;
+        publishNeutralKernel();
+        return;
+    }
 
     if (paramTargets[pNormalize].load (std::memory_order_relaxed) > 0.5f)
         applyNormalisation (ir);

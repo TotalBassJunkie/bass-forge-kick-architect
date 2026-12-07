@@ -266,6 +266,30 @@ TEST_CASE ("H17: Scan folgt keinen Ordner-Links und endet bei Zyklen", "[library
     REQUIRE_FALSE (result.samples.front().relPath.contains (".."));
 }
 
+TEST_CASE ("N6: Datei im Content-Root erzeugt genau eine Warnung", "[library][paths]")
+{
+    ScanTempDir temp;
+
+    const auto root = temp.dir.getChildFile ("root");
+    REQUIRE (root.createDirectory());
+    REQUIRE (root.getChildFile ("Loose 150.wav").replaceWithText ("x"));
+
+    SampleLibrary library;
+    LibraryScanResult result;
+    REQUIRE (library.loadFromRoot (root, result));
+
+    REQUIRE (result.samples.size() == 1);
+    REQUIRE (result.samples.front().role == Role::none);
+
+    int rootWarnings = 0;
+
+    for (const auto& warning : result.warnings)
+        if (warning.contains ("(Root)"))
+            ++rootWarnings;
+
+    REQUIRE (rootWarnings == 1);
+}
+
 TEST_CASE ("H16: Snapshot bleibt nach einem Neuaufbau gueltig", "[library][threading]")
 {
     ScanTempDir temp;

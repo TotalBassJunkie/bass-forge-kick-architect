@@ -434,17 +434,17 @@ bool SampleLibrary::loadFromRoot (const juce::File& root,
         {
             info.role = Role::none;
 
-            if (info.poolFolder.isNotEmpty())
+            // Dateien direkt im Content-Root (N6) werden ebenfalls gemeldet, nicht still verworfen.
+            const auto folderLabel = info.poolFolder.isEmpty() ? juce::String ("(Root)") : info.poolFolder;
+
+            if (unmappedFolders.size() < kMaxWarnings)
             {
-                if (unmappedFolders.size() < kMaxWarnings)
-                {
-                    if (! unmappedFolders.contains (info.poolFolder, true))
-                        unmappedFolders.add (info.poolFolder);
-                }
-                else
-                {
-                    ++suppressedWarnings;
-                }
+                if (! unmappedFolders.contains (folderLabel, true))
+                    unmappedFolders.add (folderLabel);
+            }
+            else
+            {
+                ++suppressedWarnings;
             }
         }
 

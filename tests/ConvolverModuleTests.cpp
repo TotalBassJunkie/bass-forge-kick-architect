@@ -527,6 +527,21 @@ TEST_CASE ("Convolver: IR entfernen -> Ausgabe==Eingang, Latenz konsistent", "[f
     }
 }
 
+TEST_CASE ("Convolver: Start hinter IR-Ende ergibt leeren Kernel (N14)", "[fx][convolver]")
+{
+    auto module = makeModule();
+
+    setNeutralParams (*module);
+    module->loadImpulseFromBuffer (makeDiracIr (480), kSampleRate);   // 10 ms
+    REQUIRE (module->hasImpulseResponse());
+
+    // Start 1000 ms liegt weit hinter dem IR-Ende: kein stilles Zurueckfallen auf die volle IR.
+    setParamById (*module, "envStart", 1000.0f);
+
+    REQUIRE (module->currentIrLength() == 0);
+    REQUIRE_FALSE (module->hasImpulseResponse());
+}
+
 TEST_CASE ("Convolver: setParam(NaN/Inf) laesst den Wert unveraendert", "[fx][convolver]")
 {
     auto module = makeModule();

@@ -62,11 +62,24 @@ namespace
 // Schluessel
 // ---------------------------------------------------------------------------
 
+namespace
+{
+    /** Rastert einen Schluesselwert auf 1/100 (N3). NaN und Unendlich fallen auf den
+        Render-Fallback zurueck, wie sanitise() beim Rendern. */
+    double quantiseKey (double value, double fallback) noexcept
+    {
+        if (! std::isfinite (value))
+            value = fallback;
+
+        return std::round (value * 100.0) / 100.0;
+    }
+} // namespace
+
 bool PreRenderKey::operator== (const PreRenderKey& other) const noexcept
 {
     return mode == other.mode
-        && pitchSemitones == other.pitchSemitones
-        && stretchFactor == other.stretchFactor
+        && quantiseKey (pitchSemitones, 0.0) == quantiseKey (other.pitchSemitones, 0.0)
+        && quantiseKey (stretchFactor, 1.0) == quantiseKey (other.stretchFactor, 1.0)
         && sampleId == other.sampleId;
 }
 

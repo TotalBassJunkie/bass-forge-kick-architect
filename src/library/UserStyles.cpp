@@ -7,6 +7,24 @@
 namespace bfka
 {
 
+namespace
+{
+    /** Sortierung nach Name, dann id (N11: gilt nach scan() und addOrReplace()). */
+    void sortByName (std::vector<UserStyle>& styles)
+    {
+        std::stable_sort (styles.begin(), styles.end(),
+                          [] (const UserStyle& a, const UserStyle& b)
+                          {
+                              const auto byName = a.name.compareIgnoreCase (b.name);
+
+                              if (byName != 0)
+                                  return byName < 0;
+
+                              return a.id.compareIgnoreCase (b.id) < 0;
+                          });
+    }
+} // namespace
+
 juce::File UserStyles::defaultDirectory()
 {
     return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
@@ -36,20 +54,12 @@ int UserStyles::scan()
         auto style = StyleIO::load (file, error);
 
         // Ungueltige Dateien werden uebersprungen, nicht als Fehler gemeldet.
-        if (style.has_value())
+        // N11: doppelte ids (zwei Dateien, gleiche id) nur einmal aufnehmen.
+        if (style.has_value() && find (style->id) == nullptr)
             items.push_back (std::move (*style));
     }
 
-    std::stable_sort (items.begin(), items.end(),
-                      [] (const UserStyle& a, const UserStyle& b)
-                      {
-                          const auto byName = a.name.compareIgnoreCase (b.name);
-
-                          if (byName != 0)
-                              return byName < 0;
-
-                          return a.id.compareIgnoreCase (b.id) < 0;
-                      });
+    sortByName (items);
 
     return (int) items.size();
 }
@@ -72,11 +82,13 @@ bool UserStyles::addOrReplace (const UserStyle& style, juce::String& error)
         if (item.id == style.id)
         {
             item = style;
+            sortByName (items);   // Name kann sich geaendert haben (N11)
             return true;
         }
     }
 
     items.push_back (style);
+    sortByName (items);
     return true;
 }
 

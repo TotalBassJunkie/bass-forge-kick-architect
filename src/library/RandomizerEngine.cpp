@@ -960,7 +960,7 @@ float RandomizerEngine::fileWeightFor (const PoolDef* pool, const juce::String& 
     // exakter Treffer auf Dateiname oder Dateiname ohne Endung
     for (const auto& entry : pool->fileWeights)
     {
-        if (entry.second <= 0.0f || entry.first.isEmpty())
+        if (entry.second < 0.0f || entry.first.isEmpty())
             continue;
 
         if (entry.first.equalsIgnoreCase (fileName) || entry.first.equalsIgnoreCase (baseName))
@@ -970,7 +970,7 @@ float RandomizerEngine::fileWeightFor (const PoolDef* pool, const juce::String& 
     // Praefix-Treffer: "Punch Heavy Raw" meint alle "Punch Heavy Raw ....wav"
     for (const auto& entry : pool->fileWeights)
     {
-        if (entry.second <= 0.0f || entry.first.isEmpty())
+        if (entry.second < 0.0f || entry.first.isEmpty())
             continue;
 
         if (fileName.startsWithIgnoreCase (entry.first))

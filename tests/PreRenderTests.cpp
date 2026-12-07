@@ -109,6 +109,39 @@ TEST_CASE ("PreRender: Schluessel unterscheiden Pitch und Stretch", "[engine][pr
     REQUIRE_FALSE (c == e);
 }
 
+TEST_CASE ("PreRender: NaN und dezimalgleiche Werte treffen den Cache (N3)", "[engine][prerender]")
+{
+    PreRenderCache cache (4);
+    const auto source = makeSine (220.0, 0.1);
+
+    PreRenderKey a;
+    a.sampleId       = "kick.wav";
+    a.pitchSemitones = std::nan ("");   // NaN wird wie 0 behandelt
+    a.stretchFactor  = 1.0;
+    a.mode           = 1;
+
+    auto first = cache.getOrRender (a, source, kSampleRate);
+    REQUIRE (first != nullptr);
+    REQUIRE (cache.size() == 1);
+
+    // Gleicher Wert nach Fallback: Treffer, kein zweiter Render.
+    PreRenderKey b = a;
+    b.pitchSemitones = 0.0;
+    REQUIRE (cache.getOrRender (b, source, kSampleRate) == first);
+    REQUIRE (cache.size() == 1);
+
+    // Dezimalgleiche Werte (Unterschied im Rauschen) treffen ebenfalls.
+    PreRenderKey c = a;
+    c.pitchSemitones = 2.0;
+    auto second = cache.getOrRender (c, source, kSampleRate);
+    REQUIRE (cache.size() == 2);
+
+    PreRenderKey d = c;
+    d.pitchSemitones = 2.0 + 1e-12;
+    REQUIRE (cache.getOrRender (d, source, kSampleRate) == second);
+    REQUIRE (cache.size() == 2);
+}
+
 // ===========================================================================
 // Cache und Verdraengung (Ticket B-47)
 // ===========================================================================

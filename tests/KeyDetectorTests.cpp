@@ -75,6 +75,25 @@ TEST_CASE ("Key: Stille findet nichts", "[library][key]")
     REQUIRE (r.keyNote == -1);
 }
 
+TEST_CASE ("Key: Miniatur-Amplitude bleibt beschraenkt (N7)", "[library][key]")
+{
+    // Das Chroma ist auf Summe 1 normiert, damit ist die Erkennung amplitudenunabhaengig.
+    // Der Guard in der Confidence darf dabei nie ueber 1 oder ins NaN laufen.
+    juce::AudioBuffer<float> buf (2, (int) std::lround (0.5 * 48000.0));
+
+    for (int ch = 0; ch < buf.getNumChannels(); ++ch)
+        for (int i = 0; i < buf.getNumSamples(); ++i)
+            buf.setSample (ch, i, 1.0e-9f * (float) std::sin (2.0 * kPi * 440.0 * (double) i / 48000.0));
+
+    const auto tiny = KeyDetector::detect (buf, 48000.0);
+    const auto loud = KeyDetector::detect (makeTone (440.0, 0.5, 48000.0), 48000.0);
+
+    REQUIRE (tiny.confidence >= 0.0);
+    REQUIRE (tiny.confidence <= 1.0);
+    REQUIRE (tiny.found == loud.found);
+    REQUIRE (tiny.keyNote == loud.keyNote);
+}
+
 TEST_CASE ("Key: Chroma ist normiert", "[library][key]")
 {
     auto buf = makeTone (440.0, 0.5, 48000.0);

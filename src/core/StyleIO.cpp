@@ -209,6 +209,14 @@ std::optional<UserStyle> StyleIO::load (const juce::File& file, juce::String& er
         return std::nullopt;
     }
 
+    // Neuere Schemata (N8) werden nicht still falsch gelesen, sondern abgelehnt.
+    // Fehlt das Attribut, gilt die aktuelle Version (aeltere Dateien bleiben lesbar).
+    if ((int) tree.getProperty ("version", kSchemaVersion) > kSchemaVersion)
+    {
+        error = "Style-Version ist neuer als unterstuetzt: " + file.getFileName();
+        return std::nullopt;
+    }
+
     return fromValueTree (tree, error);
 }
 

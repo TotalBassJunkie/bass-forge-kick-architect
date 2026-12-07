@@ -578,6 +578,64 @@ TEST_CASE ("fileWeights sind nur Gewichte, keine Sperre", "[randomizer]")
     REQUIRE (heavyCount < normalCount);
 }
 
+TEST_CASE ("Gewicht 0 -> Datei wird nie gewaehlt (N5)", "[randomizer]")
+{
+    // Eigenes Mini-Modell: PUN-B mit "Punch Heavy" auf Gewicht 0.
+    const char* zeroJson = R"json(
+{
+  "schemaVersion": 3,
+  "roleRegistry": { "punch": { "display": "PUNCH" } },
+  "rules": [],
+  "pools": [
+    { "id": "PUN-B", "folder": "Main - Punches/B", "role": "punch", "tonality": "neutral",
+      "fileWeights": { "Punch Heavy": 0 } }
+  ],
+  "styles": [
+    {
+      "id": "zero",
+      "display": "ZERO",
+      "accent": "#AABBCC",
+      "pools": { "PUN-B": 1 },
+      "layerRules": { "punch": { "min": 1, "max": 1 } },
+      "rules": [ { "code": "1", "pools": [ "PUN-B" ] } ]
+    }
+  ]
+}
+)json";
+
+    StyleModel model;
+    juce::String error;
+    REQUIRE (model.parseFromJson (juce::String (zeroJson), error));
+
+    const auto* pool = model.findPool ("PUN-B");
+    REQUIRE (pool != nullptr);
+    REQUIRE (pool->fileWeights.count ("Punch Heavy") == 1);
+
+    TestPoolResolver resolver;
+    RandomizerEngine engine (model, resolver);
+
+    int heavyCount = 0;
+    int normalCount = 0;
+
+    for (std::uint64_t seed = 1; seed <= 200; ++seed)
+    {
+        RollRequest request;
+        request.styleId = "zero";
+        request.seed = seed;
+
+        const auto parts = engine.roll (request);
+        REQUIRE (parts.size() == (size_t) 1);
+
+        if (parts[0].samplePath.contains ("Punch Heavy"))
+            ++heavyCount;
+        else
+            ++normalCount;
+    }
+
+    REQUIRE (heavyCount == 0);
+    REQUIRE (normalCount > 0);
+}
+
 TEST_CASE ("shares steuern die Verteilung", "[randomizer]")
 {
     const auto& model = fixtureModel();
