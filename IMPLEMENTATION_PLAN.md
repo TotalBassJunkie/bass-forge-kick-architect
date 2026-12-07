@@ -36,4 +36,4 @@ Status: Complete (588 Testfaelle gruen; M21 kein Bug, M20 Chip gesperrt bis N2)
 
 ## Phase E — NIEDRIG / Doku
 Goal: N1-N44, D1-D3.
-Status: Not Started
+Status: Complete (631 Testfaelle gruen, Debug + Release; N15/N16 nach Nutzerentscheid auf Spec gezogen, N21/N37 behoben)
