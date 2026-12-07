@@ -26,10 +26,55 @@ namespace
         return juce::Typeface::createSystemTypefaceFor (data, (size_t) size);
     }
 
+    /**
+     * Lokale Testschrift (nicht im Repo, nicht im Binaerartefakt).
+     *
+     * AbsolutRed Black Italic ist nur fuer den Privatgebrauch lizenziert und
+     * darf deshalb nicht mitgeliefert werden. Fuer die lokale Sichtpruefung
+     * wird sie aus einem der folgenden Pfade geladen, sofern vorhanden:
+     *
+     *   1. `<Programmordner>/fonts/AbsolutRed-BlackItalic.ttf`
+     *   2. `<Arbeitsordner>/resources/fonts/local/AbsolutRed-BlackItalic.ttf`
+     *   3. `%APPDATA%/BassForgeKickArchitect/fonts/...` (auch fuer VST3)
+     *
+     * Fehlt die Datei, bleibt Bebas Neue die Display-Schrift.
+     */
+    constexpr const char* kLocalDisplayFileName = "AbsolutRed-BlackItalic.ttf";
+
+    juce::File localDisplayFontFile()
+    {
+        const auto nextToExe = juce::File::getSpecialLocation (juce::File::currentExecutableFile)
+                                   .getParentDirectory()
+                                   .getChildFile ("fonts")
+                                   .getChildFile (kLocalDisplayFileName);
+
+        if (nextToExe.existsAsFile())
+            return nextToExe;
+
+        const auto inProject = juce::File::getCurrentWorkingDirectory()
+                                   .getChildFile ("resources")
+                                   .getChildFile ("fonts")
+                                   .getChildFile ("local")
+                                   .getChildFile (kLocalDisplayFileName);
+
+        if (inProject.existsAsFile())
+            return inProject;
+
+        const auto inAppData = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+                                   .getChildFile ("BassForgeKickArchitect")
+                                   .getChildFile ("fonts")
+                                   .getChildFile (kLocalDisplayFileName);
+
+        return inAppData.existsAsFile() ? inAppData : juce::File();
+    }
+
     /** Einmalig geladene Schnitte; werden von JUCE referenzgezaehlt geteilt. */
     struct Registry
     {
         juce::Typeface::Ptr regular, medium, semibold, bold, display;
+
+        /** Haelt die lokale Font-Datei am Leben, solange das Typeface benutzt wird. */
+        juce::MemoryBlock localDisplayData;
 
         Registry()
         {
@@ -43,6 +88,15 @@ namespace
                                      BFKA_Assets::archivo_bold_ttfSize);
             display  = loadTypeface (BFKA_Assets::bebas_regular_ttf,
                                      BFKA_Assets::bebas_regular_ttfSize);
+
+            // Lokale Testschrift hat Vorrang; das Repo liefert sie nicht mit.
+            if (const auto file = localDisplayFontFile(); file.existsAsFile()
+                && file.loadFileAsData (localDisplayData) && localDisplayData.getSize() > 0)
+            {
+                if (auto local = loadTypeface ((const char*) localDisplayData.getData(),
+                                               (int) localDisplayData.getSize()))
+                    display = std::move (local);
+            }
         }
     };
 

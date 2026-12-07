@@ -59,6 +59,12 @@ Typografie: Abschnitts-Labels sind Grossbuchstaben mit Sperrsatz 0.14 em
 (`sectionFont()`, `microFont()`), Zahlen stehen in Bebas (`numberFont()`),
 Fliesstext in Archivo 11–12,5 px.
 
+**Lokaler Display-Override:** Fuer die Sichtpruefung laedt `BrandFonts`
+optional `AbsolutRed-BlackItalic.ttf` aus `<Programmordner>/fonts/` oder
+`resources/fonts/local/` und benutzt sie als Display-Schrift (statt Bebas).
+Die Datei ist nur fuer Privatgebrauch lizenziert, bleibt git-ignoriert und
+geht in kein Release-Paket; ohne Datei gilt unveraendert Bebas.
+
 > **Fallstrick, der Zeit gekostet hat:** `juce::Colour` hat keinen
 > constexpr-Konstruktor. Eine Farbe darf **nie** aus einer anderen `Colour`
 > initialisiert werden (`inline const Colour textDim = inkDim;`) - die

@@ -67,3 +67,8 @@ manual*.txt
 
 # Release-Pakete (binaer, entstehen aus tools/package-release.ps1)
 /release/
+
+# Lokale Testschriften: AbsolutRed ist nur fuer Privatgebrauch lizenziert und
+# darf nicht mitgeliefert werden. Nur der Hinweis bleibt im Repo.
+resources/fonts/local/*
+!resources/fonts/local/README.md
