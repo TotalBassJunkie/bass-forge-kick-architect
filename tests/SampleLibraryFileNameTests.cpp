@@ -1,5 +1,9 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <cstdlib>
+
+#include <juce_core/juce_core.h>
+
 #include "core/KickState.h"
 #include "library/SampleLibrary.h"
 
@@ -183,4 +187,118 @@ TEST_CASE ("Content-Root-Kandidaten sind definiert", "[library][paths]")
 
     // defaultContentRoot() liefert immer einen Pfad - notfalls den anzulegenden.
     REQUIRE (defaultContentRoot().getFullPathName().isNotEmpty());
+}
+
+namespace
+{
+    /** Eigener Arbeitsordner je Test; wird am Ende samt Inhalt geloescht. */
+    struct ScanTempDir
+    {
+        ScanTempDir()
+            : dir (juce::File::getSpecialLocation (juce::File::tempDirectory)
+                       .getChildFile ("bfka_scan_" + juce::String::toHexString (juce::Random::getSystemRandom().nextInt64())))
+        {
+            dir.createDirectory();
+        }
+
+        ~ScanTempDir()
+        {
+            // Junctions/Symlinks zuerst entfernen, damit deleteRecursively nie ins Ziel laeuft.
+            juce::Array<juce::File> children;
+            dir.findChildFiles (children, juce::File::findFilesAndDirectories, true, "*",
+                                juce::File::FollowSymlinks::no);
+
+            for (auto& child : children)
+                if (child.isSymbolicLink())
+                    child.deleteFile();
+
+            dir.deleteRecursively();
+        }
+
+        juce::File dir;
+    };
+
+    bool makeDirectoryLink (const juce::File& link, const juce::File& target)
+    {
+       #if JUCE_WINDOWS
+        const auto command = "cmd /c mklink /J \"" + link.getFullPathName()
+                             + "\" \"" + target.getFullPathName() + "\" >nul 2>&1";
+        std::system (command.toRawUTF8());
+        return link.isDirectory();
+       #else
+        return link.createSymbolicLink (target.getFullPathName(), true);
+       #endif
+    }
+}
+
+TEST_CASE ("H17: Scan folgt keinen Ordner-Links und endet bei Zyklen", "[library][paths]")
+{
+    ScanTempDir temp;
+
+    // Ausserhalb des Roots: darf nie im Index landen.
+    ScanTempDir outside;
+    REQUIRE (outside.dir.getChildFile ("Fremd 150.wav").replaceWithText ("x"));
+
+    const auto root = temp.dir.getChildFile ("root");
+    REQUIRE (root.createDirectory());
+    REQUIRE (root.getChildFile ("Kick 150.wav").replaceWithText ("x"));
+
+    // Zyklus (Link auf den Root selbst) und Link nach aussen.
+    const bool cycle = makeDirectoryLink (root.getChildFile ("loop"), root);
+    const bool escape = makeDirectoryLink (root.getChildFile ("escape"), outside.dir);
+
+    if (! cycle && ! escape)
+    {
+        WARN ("Verzeichnis-Links lassen sich hier nicht anlegen - Test uebersprungen");
+        return;
+    }
+
+    SampleLibrary library;
+    LibraryScanResult result;
+
+    // Haengt der Scan in einer Endlosschleife, bricht die Abbruchbedingung ab.
+    int visited = 0;
+    const bool ok = library.loadFromRoot (root, result, [&visited] { return ++visited > 100000; });
+
+    REQUIRE (ok);
+    REQUIRE (result.samples.size() == 1);
+    REQUIRE (result.samples.front().fileName == "Kick 150.wav");
+    REQUIRE_FALSE (result.samples.front().relPath.contains (".."));
+}
+
+TEST_CASE ("H16: Snapshot bleibt nach einem Neuaufbau gueltig", "[library][threading]")
+{
+    ScanTempDir temp;
+
+    const auto root = temp.dir.getChildFile ("root");
+    REQUIRE (root.createDirectory());
+    REQUIRE (root.getChildFile ("A 150.wav").replaceWithText ("x"));
+    REQUIRE (root.getChildFile ("B 150.wav").replaceWithText ("x"));
+
+    SampleLibrary library;
+    LibraryScanResult result;
+    REQUIRE (library.loadFromRoot (root, result));
+
+    const auto snapshot = library.samples();
+    REQUIRE (snapshot != nullptr);
+    REQUIRE (snapshot->size() == 2);
+
+    const auto byPool = library.byPool ({});
+    REQUIRE (byPool.size() == 2);
+
+    // Neuaufbau mit anderem Inhalt gibt den alten Vektor frei - der Snapshot haelt ihn.
+    REQUIRE (root.getChildFile ("A 150.wav").deleteFile());
+    REQUIRE (root.getChildFile ("B 150.wav").deleteFile());
+    REQUIRE (root.getChildFile ("C 150.wav").replaceWithText ("x"));
+    REQUIRE (library.loadFromRoot (root, result));
+
+    CHECK (snapshot->size() == 2);
+    CHECK (snapshot->front().fileName == "A 150.wav");
+    CHECK (library.samples()->size() == 1);
+    CHECK (byPool.front().fileName == "A 150.wav");
+
+    library.clear();
+    CHECK (snapshot->size() == 2);
+    CHECK (library.samples() != nullptr);
+    CHECK (library.samples()->empty());
 }

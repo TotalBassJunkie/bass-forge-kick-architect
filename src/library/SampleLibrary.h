@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <memory>
 #include <shared_mutex>
 #include <vector>
 
@@ -92,17 +93,21 @@ public:
     void clear();
 
     // --- Zugriff -----------------------------------------------------------
-    /** Der vollstaendige Index. Der Verweis gilt bis zum naechsten erfolgreichen Scan. */
-    const std::vector<SampleInfo>& samples() const;
+    /** Unveraenderlicher Snapshot des Index (nie nullptr). Der Aufrufer haelt damit
+        den Stand am Leben, auch wenn ein Hintergrund-Scan den Index ersetzt (H16). */
+    using Snapshot = std::shared_ptr<const std::vector<SampleInfo>>;
+
+    /** Der vollstaendige Index als Snapshot (Kopie des shared_ptr unter shared_lock). */
+    Snapshot samples() const;
 
     /** Anzahl indexierter Dateien. */
     std::size_t size() const;
 
-    /** Alle Eintraege, deren poolFolder mit folderPrefix beginnt (case-insensitiv). */
-    std::vector<const SampleInfo*> byPool (const juce::String& folderPrefix) const;
+    /** Alle Eintraege, deren poolFolder mit folderPrefix beginnt (case-insensitiv). Kopien. */
+    std::vector<SampleInfo> byPool (const juce::String& folderPrefix) const;
 
-    /** Alle Eintraege einer Rolle, in Index-Reihenfolge. */
-    std::vector<const SampleInfo*> byRole (Role role) const;
+    /** Alle Eintraege einer Rolle, in Index-Reihenfolge. Kopien. */
+    std::vector<SampleInfo> byRole (Role role) const;
 
     /** Content-Root des letzten erfolgreichen Scans (leer, wenn noch keiner lief). */
     juce::File contentRoot() const;
@@ -129,7 +134,7 @@ public:
 
 private:
     mutable std::shared_mutex mutex;
-    std::vector<SampleInfo>   index;
+    Snapshot                  index = std::make_shared<const std::vector<SampleInfo>>();
     juce::File                scannedRoot;
 };
 

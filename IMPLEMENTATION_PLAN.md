@@ -28,7 +28,7 @@ Status: Complete (555 Testfaelle gruen)
 Goal: H12, H13, H14, H15, H16, H17.
 Success Criteria: je Fund ein Test.
 Tests: FxPageTests, SidechainTests, SampleLibraryTests.
-Status: Not Started
+Status: Complete (561 Testfaelle gruen)
 
 ## Phase D — MITTEL
 Goal: M1-M28.

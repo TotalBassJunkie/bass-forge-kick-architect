@@ -231,7 +231,6 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         outBuffer = buffer;
 
     const auto numSamples = outBuffer.getNumSamples();
-    const auto outOffset  = getChannelIndexInProcessBlockBuffer (false, 0, 0);
 
     // Detektor-Quelle bestimmen: Aux-Bus (Index 1) vor Haupt-Eingang (Index 0).
     // Der Haupt-Eingang teilt sich die Kanaele mit dem Ausgang (In-Place-
@@ -245,14 +244,9 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         if (bus == nullptr || ! bus->isEnabled() || bus->getNumberOfChannels() <= 0)
             continue;
 
-        const auto offset = getChannelIndexInProcessBlockBuffer (true, i, 0);
-
-        // Ein Aux-Bus, der auf denselben Kanaelen wie der Ausgang liegt, kann
-        // von JUCE nicht getrennt werden (kein Haupt-Eingang belegt) — dann
-        // lieber gar kein Sidechain als ein ueberschriebener Detektor.
-        if (i > 0 && offset == outOffset)
-            continue;
-
+        // H15: Ist der Haupt-Eingang aus, liegt der Aux-Bus auf denselben
+        // Kanaelen wie der Ausgang. Das ist unkritisch, weil der Detektor
+        // unten vor `outBuffer.clear()` kopiert wird.
         busIndex = i;
         break;
     }

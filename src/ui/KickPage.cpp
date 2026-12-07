@@ -894,6 +894,9 @@ KickPage::KickPage (PluginProcessor& processor)
 
 KickPage::~KickPage()
 {
+    // H14: offenen Dialog schliessen, solange die Seite noch vollstaendig lebt.
+    chooser.reset();
+
     if (playheadTimer != nullptr)
         playheadTimer->stopTimer();
 }
@@ -1080,26 +1083,30 @@ void KickPage::chooseSampleForSlot (int slot)
 
     chooser->launchAsync (juce::FileBrowserComponent::openMode
                               | juce::FileBrowserComponent::canSelectFiles,
-                          [this] (const juce::FileChooser& fc)
+                          [weak = juce::Component::SafePointer<KickPage> (this)] (const juce::FileChooser& fc)
                           {
+                              if (weak == nullptr)
+                                  return;
+
+                              auto& self = *weak;
                               const auto file = fc.getResult();
-                              const auto slotIndex = pendingLoadSlot;
-                              pendingLoadSlot = -1;
+                              const auto slotIndex = self.pendingLoadSlot;
+                              self.pendingLoadSlot = -1;
 
                               if (file == juce::File() || slotIndex < 0)
                                   return;
 
                               juce::String error;
 
-                              if (proc.setSlotSample (slotIndex, file, error))
+                              if (self.proc.setSlotSample (slotIndex, file, error))
                               {
-                                  setStatus ("Slot " + juce::String (slotIndex + 1)
-                                             + ": " + file.getFileName());
-                                  syncFromProcessor();
+                                  self.setStatus ("Slot " + juce::String (slotIndex + 1)
+                                                  + ": " + file.getFileName());
+                                  self.syncFromProcessor();
                               }
                               else
                               {
-                                  setStatus (error, true);
+                                  self.setStatus (error, true);
                               }
                           });
 }

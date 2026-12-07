@@ -344,9 +344,10 @@ Ein fehlgeschlagener Cache-Schreibvorgang ist **kein** Fehler des Scans (nur Log
 * Der Aufbau läuft **transaktional**: gesammelt wird in einen lokalen Vektor, getauscht
   wird erst am Ende. Bei Abbruch (`shouldAbort()` ⇒ true) oder unlesbarem Root bleibt der
   alte Index stehen — die UI sieht nie einen halben Index.
-* `samples()` liefert eine Referenz auf den Vektor. Sie bleibt gültig, bis ein neuer Scan
-  **erfolgreich** war; `byPool()`/`byRole()` liefern Zeiger in denselben Speicher.
-  Wer über einen Reload hinweg Zeiger hält, muss neu abfragen (dokumentiert im Header).
+* `samples()` liefert einen Snapshot (`std::shared_ptr<const std::vector<SampleInfo>>`).
+  Der Snapshot bleibt gültig, solange der Aufrufer ihn hält, auch wenn ein Scan den Index
+  ersetzt (H16); `byPool()`/`byRole()` liefern Kopien der Einträge.
+  Wer einen neuen Stand sehen will, fragt neu ab (dokumentiert im Header).
 * Abgebrochen wird zwischen zwei Dateien — ein einzelner Dateikopf blockiert also nie
   länger als einen Öffnungsvorgang.
 * Die Scan-Reihenfolge des Dateisystems ist nicht reproduzierbar; der Index wird nach
@@ -483,4 +484,4 @@ bereits in beiden Targets hängt — keine zusätzliche `target_link_libraries`-
 | O-7 | Expansion-/OPS-Library | `BOTH LIBRARIES` im Referenzprodukt | Tabelle um Präfixe erweitern, sobald Content bekannt |
 | O-8 | Melodisch-Flag nur heuristisch gepflegt | Randomizer-Regel „melodisch × atonal" (B-9) | `PoolDefinition::melodic` ist gesetzt; verbindliche Registry kommt mit dem StyleModel |
 | O-9 | Repo-Tests laufen ohne Dateisystem | CI bleibt unabhängig von der installierten Library | Der Testkatalog prüft Parser + Tabelle; der Lauf gegen die echte Library wurde einmalig manuell verifiziert (§10.1). Optionaler Integrationstest mit synthetischer Library: B-28 |
-| O-10 | Symlinks werden nicht verfolgt | `RangedDirectoryIterator` folgt standardmäßig nicht | bewusst so lassen (Endlosschleifen), bei Bedarf Opt-in |
+| O-10 | Symlinks/Junctions werden nicht verfolgt | Der Scan geht Ordner selbst ab, überspringt per `File::isSymbolicLink()` Symlinks und Reparse-Points (Ordner und Dateien) und führt eine Besucht-Menge gegen Zyklen (H17) | bewusst so lassen (Endlosschleifen, Pfad-Traversal), bei Bedarf Opt-in |

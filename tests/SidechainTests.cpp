@@ -374,6 +374,32 @@ TEST_CASE ("Sidechain: Haupt-Eingang dient als Detektor-Ersatz", "[fx][sidechain
     CHECK_THAT (buffer.getSample (0, 0), WithinAbs (0.0f, 1.0e-6f));
 }
 
+TEST_CASE ("Sidechain: Haupt-Eingang aus, nur Aux aktiv (H15)", "[fx][sidechain]")
+{
+    JuceGuiScope guiScope;
+
+    PluginProcessor processor;
+
+    // Haupt-Eingang deaktiviert, nur der Aux-Bus traegt Signal. Der Aux liegt
+    // dann auf denselben Puffer-Kanaelen wie der Ausgang.
+    juce::AudioProcessor::BusesLayout layout;
+    layout.inputBuses.add (juce::AudioChannelSet::disabled());
+    layout.inputBuses.add (juce::AudioChannelSet::stereo());
+    layout.outputBuses.add (juce::AudioChannelSet::stereo());
+
+    REQUIRE (processor.setBusesLayout (layout));
+    processor.prepareToPlay (kSampleRate, kBlockSize);
+
+    juce::AudioBuffer<float> buffer (2, kBlockSize);
+    fillConstant (buffer, 0.4f, kBlockSize);
+
+    juce::MidiBuffer midi;
+    processor.processBlock (buffer, midi);
+
+    CHECK (processor.isSidechainActive());
+    CHECK (processor.getSidechainChannels() == 2);
+}
+
 TEST_CASE ("Sidechain: ungueltige Bus-Layouts werden abgelehnt", "[fx][sidechain]")
 {
     JuceGuiScope guiScope;

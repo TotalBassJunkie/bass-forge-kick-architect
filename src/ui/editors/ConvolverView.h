@@ -86,14 +86,16 @@ private:
                     double maxValue, bool logarithmic) const;
 
     juce::TextButton irButton { "IR waehlen ..." };
-    std::unique_ptr<juce::FileChooser> fileChooser;
-
     // IR-Browser (Ticket B-152): User- und Factory-Ordner als Liste.
     // Der Model-Zeiger muss den ListBox ueberleben -> Model zuerst deklarieren.
     ImpulseLibrary impulseLibrary;
     std::unique_ptr<IrListModel> irListModel;
     juce::ListBox irList { "IR-Browser", nullptr };
     int irListRowCount = -1;   ///< zuletzt gezaehlte Zeilen (spart Repaints im 15-Hz-Timer)
+
+    // H14/N35: der Dialog steht nach allen Members, die sein Callback nutzt
+    // (impulseLibrary, irList); beim Abbau stirbt er damit zuerst.
+    std::unique_ptr<juce::FileChooser> fileChooser;
 
     std::array<float, numPoints> eqCurve {};
     std::array<float, numPoints> decayCurve {};

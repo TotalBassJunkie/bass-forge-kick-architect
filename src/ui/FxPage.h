@@ -55,7 +55,12 @@ private:
 
     void rebuildCards();
     void layoutCards();
-    void applyChainToProcessor();
+    /** H12: holt die aktuelle Kette aus dem Prozessor ins Modell. */
+    void refreshModelFromProcessor();
+
+    /** `deferCardRebuild`: Karten asynchron neu bauen (H13, Aufruf aus Karten-Callback);
+        `slotToSelect` wird danach ausgewaehlt (-1 = keiner). */
+    void applyChainToProcessor (bool deferCardRebuild = false, int slotToSelect = -1);
 
     void addModule (FxType type);
     void clearChain();

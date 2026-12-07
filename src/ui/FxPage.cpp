@@ -117,7 +117,11 @@ FxPage::FxPage (PluginProcessor& processor)
     startTimerHz (15);
 }
 
-FxPage::~FxPage() = default;
+FxPage::~FxPage()
+{
+    // H14: Dialog zuerst schliessen, solange alle Members noch leben.
+    chooser.reset();
+}
 
 // ---------------------------------------------------------------------------
 // Zustand <-> Seite
@@ -133,7 +137,15 @@ void FxPage::syncFromProcessor()
     repaint();
 }
 
-void FxPage::applyChainToProcessor()
+void FxPage::refreshModelFromProcessor()
+{
+    // H12: Regler schreiben nur in den Prozessor, nie ins Modell. Jede
+    // Strukturaktion startet deshalb von der aktuellen Prozessor-Kette, sonst
+    // ersetzt setFxChain die live geaenderten Werte durch eine veraltete Kopie.
+    model.chain() = proc.getFxChain();
+}
+
+void FxPage::applyChainToProcessor (bool deferCardRebuild, int slotToSelect)
 {
     // Add/Remove/Move/Preset aendern die Modulinstanzen: der Audio-Thread darf
     // waehrend des Rebuilds nicht verarbeiten.
@@ -142,7 +154,26 @@ void FxPage::applyChainToProcessor()
         proc.setFxChain (model.chain());
     }
 
-    rebuildCards();
+    if (deferCardRebuild)
+    {
+        // H13: Der Aufruf kommt aus dem onClick-Lambda einer ModuleCard; die
+        // Karten duerfen nicht im eigenen Button-Callback zerstoert werden.
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<FxPage> (this), slotToSelect]
+                                         {
+                                             if (safe == nullptr)
+                                                 return;
+
+                                             safe->rebuildCards();
+
+                                             if (slotToSelect >= 0)
+                                                 safe->selectSlot (slotToSelect);
+                                         });
+    }
+    else
+    {
+        rebuildCards();
+    }
+
     updateToolbarLook();
     repaint();
 }
@@ -191,6 +222,8 @@ void FxPage::layoutCards()
 // ---------------------------------------------------------------------------
 void FxPage::addModule (FxType type)
 {
+    refreshModelFromProcessor();
+
     const auto index = model.addModule (type);
 
     if (index < 0)
@@ -214,6 +247,7 @@ void FxPage::clearChain()
         return;
     }
 
+    refreshModelFromProcessor();
     model.clear();
     selectedSlot = -1;
     applyChainToProcessor();
@@ -221,6 +255,7 @@ void FxPage::clearChain()
 
 void FxPage::toggleBypassAll()
 {
+    refreshModelFromProcessor();
     model.setChainBypass (! model.isChainBypassed());
     applyChainToProcessor();
 }
@@ -246,22 +281,26 @@ void FxPage::chooseSavePreset()
     chooser->launchAsync (juce::FileBrowserComponent::saveMode
                               | juce::FileBrowserComponent::canSelectFiles
                               | juce::FileBrowserComponent::warnAboutOverwriting,
-                          [this] (const juce::FileChooser& fc)
+                          [weak = juce::Component::SafePointer<FxPage> (this)] (const juce::FileChooser& fc)
                           {
+                              if (weak == nullptr)
+                                  return;
+
                               auto file = fc.getResult();
 
                               if (file == juce::File())
                                   return;
 
+                              auto& self = *weak;
                               PresetInfo info;
-                              info.styleId = proc.captureState().getStyleId();
+                              info.styleId = self.proc.captureState().getStyleId();
 
                               juce::String error;
 
-                              if (proc.savePreset (file, info, error))
-                                  setStatus ("Preset gespeichert: " + PresetIO::withPresetExtension (file).getFileName());
+                              if (self.proc.savePreset (file, info, error))
+                                  self.setStatus ("Preset gespeichert: " + PresetIO::withPresetExtension (file).getFileName());
                               else
-                                  setStatus ("Fehler: " + error, true);
+                                  self.setStatus ("Fehler: " + error, true);
                           });
 }
 
@@ -273,23 +312,27 @@ void FxPage::chooseLoadPreset()
 
     chooser->launchAsync (juce::FileBrowserComponent::openMode
                               | juce::FileBrowserComponent::canSelectFiles,
-                          [this] (const juce::FileChooser& fc)
+                          [weak = juce::Component::SafePointer<FxPage> (this)] (const juce::FileChooser& fc)
                           {
+                              if (weak == nullptr)
+                                  return;
+
                               auto file = fc.getResult();
 
                               if (file == juce::File())
                                   return;
 
+                              auto& self = *weak;
                               juce::String error;
 
-                              if (proc.loadPreset (file, error))
+                              if (self.proc.loadPreset (file, error))
                               {
-                                  syncFromProcessor();
-                                  setStatus ("Preset geladen: " + file.getFileName());
+                                  self.syncFromProcessor();
+                                  self.setStatus ("Preset geladen: " + file.getFileName());
                               }
                               else
                               {
-                                  setStatus ("Fehler: " + error, true);
+                                  self.setStatus ("Fehler: " + error, true);
                               }
                           });
 }
@@ -315,23 +358,27 @@ void FxPage::chooseSaveModulePreset()
     chooser->launchAsync (juce::FileBrowserComponent::saveMode
                               | juce::FileBrowserComponent::canSelectFiles
                               | juce::FileBrowserComponent::warnAboutOverwriting,
-                          [this, name] (const juce::FileChooser& fc)
+                          [weak = juce::Component::SafePointer<FxPage> (this), name] (const juce::FileChooser& fc)
                           {
+                              if (weak == nullptr)
+                                  return;
+
                               auto file = fc.getResult();
 
                               if (file == juce::File())
                                   return;
 
+                              auto& self = *weak;
                               PresetInfo info;
                               info.name = name;
 
                               juce::String error;
 
-                              if (proc.saveModulePreset (selectedSlot, file, info, error))
-                                  setStatus ("Modul-Preset gespeichert: "
-                                             + PresetIO::withPresetExtension (file).getFileName());
+                              if (self.proc.saveModulePreset (self.selectedSlot, file, info, error))
+                                  self.setStatus ("Modul-Preset gespeichert: "
+                                                  + PresetIO::withPresetExtension (file).getFileName());
                               else
-                                  setStatus ("Fehler: " + error, true);
+                                  self.setStatus ("Fehler: " + error, true);
                           });
 }
 
@@ -349,23 +396,27 @@ void FxPage::chooseLoadModulePreset()
 
     chooser->launchAsync (juce::FileBrowserComponent::openMode
                               | juce::FileBrowserComponent::canSelectFiles,
-                          [this] (const juce::FileChooser& fc)
+                          [weak = juce::Component::SafePointer<FxPage> (this)] (const juce::FileChooser& fc)
                           {
+                              if (weak == nullptr)
+                                  return;
+
                               auto file = fc.getResult();
 
                               if (file == juce::File())
                                   return;
 
+                              auto& self = *weak;
                               juce::String error;
 
-                              if (proc.loadModulePreset (selectedSlot, file, error))
+                              if (self.proc.loadModulePreset (self.selectedSlot, file, error))
                               {
-                                  syncFromProcessor();
-                                  setStatus ("Modul-Preset geladen: " + file.getFileName());
+                                  self.syncFromProcessor();
+                                  self.setStatus ("Modul-Preset geladen: " + file.getFileName());
                               }
                               else
                               {
-                                  setStatus ("Fehler: " + error, true);
+                                  self.setStatus ("Fehler: " + error, true);
                               }
                           });
 }
@@ -408,6 +459,7 @@ void FxPage::applyDefaultChain()
         return;
     }
 
+    refreshModelFromProcessor();
     model.chain() = FxChainModel::makeDefaultChain();
     selectedSlot = model.size() > 0 ? 0 : -1;
 
@@ -447,33 +499,37 @@ void FxPage::updateToolbarLook()
 
 void FxPage::moduleCardMoveRequested (int slot, int delta)
 {
+    refreshModelFromProcessor();
+
     if (! model.moveModule (slot, slot + delta))
         return;
 
     selectedSlot = juce::jlimit (0, model.size() - 1, slot + delta);
-    applyChainToProcessor();
-    selectSlot (selectedSlot);
+    applyChainToProcessor (true, selectedSlot);
 }
 
 void FxPage::moduleCardDuplicateRequested (int slot)
 {
+    refreshModelFromProcessor();
+
     const auto copy = model.duplicateModule (slot);
 
     if (copy < 0)
         return;
 
     selectedSlot = copy;
-    applyChainToProcessor();
-    selectSlot (copy);
+    applyChainToProcessor (true, copy);
 }
 
 void FxPage::moduleCardRemoveRequested (int slot)
 {
+    refreshModelFromProcessor();
+
     if (! model.removeModule (slot))
         return;
 
     selectedSlot = juce::jlimit (-1, model.size() - 1, slot - 1);
-    applyChainToProcessor();
+    applyChainToProcessor (true);
 }
 
 void FxPage::selectSlot (int slot)
@@ -522,12 +578,15 @@ void FxPage::showAddModuleMenu()
     menu.showMenuAsync (juce::PopupMenu::Options()
                             .withTargetComponent (&addModuleButton)
                             .withMinimumWidth (180),
-                        [this, offered] (int result)
+                        [weak = juce::Component::SafePointer<FxPage> (this), offered] (int result)
                         {
+                            if (weak == nullptr)
+                                return;
+
                             if (result <= 0 || result > (int) offered.size())
                                 return;
 
-                            addModule (offered[(size_t) result - 1]);
+                            weak->addModule (offered[(size_t) result - 1]);
                         });
 }
 

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <memory>
 #include <mutex>
+#include <set>
 
 #include "core/Log.h"
 
@@ -353,7 +354,58 @@ bool SampleLibrary::loadFromRoot (const juce::File& root,
 
     scanned.reserve (4096);
 
-    for (const auto& entry : juce::RangedDirectoryIterator (root, true, "*", juce::File::findFiles))
+    // H17: eigener Verzeichnis-Durchlauf statt rekursivem Iterator. Symlinks und
+    // Junctions (Reparse-Points) werden weder als Ordner betreten noch als Datei
+    // aufgenommen; zusaetzlich verhindert eine Besucht-Menge jede Zyklus-Schleife.
+    std::vector<juce::File> pending { root };
+    std::set<juce::String> visitedDirectories;
+    visitedDirectories.insert (root.getFullPathName().toLowerCase());
+
+    std::vector<juce::File> wavFiles;
+    wavFiles.reserve (4096);
+
+    while (! pending.empty())
+    {
+        const auto directory = pending.back();
+        pending.pop_back();
+
+        for (const auto& entry : juce::RangedDirectoryIterator (directory, false, "*",
+                                                                juce::File::findFilesAndDirectories,
+                                                                juce::File::FollowSymlinks::no))
+        {
+            if (shouldAbort && shouldAbort())
+            {
+                result.warnings.add ("Scan abgebrochen; der vorhandene Index bleibt unveraendert.");
+                log::i ("SampleLibrary: Scan abgebrochen.");
+                return false;
+            }
+
+            const auto entryFile = entry.getFile();
+
+            if (entryFile.isSymbolicLink())
+                continue;
+
+            if (entry.isDirectory())
+            {
+                if (visitedDirectories.insert (entryFile.getFullPathName().toLowerCase()).second)
+                    pending.push_back (entryFile);
+
+                continue;
+            }
+
+            // Endung case-insensitiv pruefen (.wav, .WAV, .Wav ...).
+            if (entryFile.getFileExtension().toLowerCase() != ".wav")
+                continue;
+
+            // Defensiv: nur Dateien, die wirklich unter dem Root liegen.
+            if (! entryFile.isAChildOf (root))
+                continue;
+
+            wavFiles.push_back (entryFile);
+        }
+    }
+
+    for (const auto& file : wavFiles)
     {
         if (shouldAbort && shouldAbort())
         {
@@ -362,15 +414,13 @@ bool SampleLibrary::loadFromRoot (const juce::File& root,
             return false;
         }
 
-        const auto file = entry.getFile();
-
-        // Endung case-insensitiv pruefen (.wav, .WAV, .Wav ...).
-        if (file.getFileExtension().toLowerCase() != ".wav")
-            continue;
-
         SampleInfo info;
         info.file       = file;
         info.relPath    = makeRelativePath (root, file);
+
+        if (info.relPath.startsWith ("..") || info.relPath.contains ("../"))
+            continue;
+
         info.fileName   = file.getFileName();
         info.poolFolder = folderOfRelativePath (info.relPath);
         info.bpm        = parseBpmFromFileName (info.fileName);
@@ -445,7 +495,7 @@ bool SampleLibrary::loadFromRoot (const juce::File& root,
 
     {
         const std::unique_lock lock (mutex);
-        index       = scanned;
+        index       = std::make_shared<const std::vector<SampleInfo>> (scanned);
         scannedRoot = root;
     }
 
@@ -460,7 +510,7 @@ bool SampleLibrary::loadFromRoot (const juce::File& root,
 void SampleLibrary::clear()
 {
     const std::unique_lock lock (mutex);
-    index.clear();
+    index = std::make_shared<const std::vector<SampleInfo>>();
     scannedRoot = juce::File();
 }
 
@@ -468,10 +518,10 @@ void SampleLibrary::clear()
 // Zugriff
 // ---------------------------------------------------------------------------
 
-const std::vector<SampleInfo>& SampleLibrary::samples() const
+SampleLibrary::Snapshot SampleLibrary::samples() const
 {
-    // Der Verweis ueberlebt die Sperre bewusst: der Index wird nur unter
-    // unique_lock ersetzt, und Ladende halten den alten Stand bis zum Neuaufbau.
+    // H16: Der Snapshot haelt den Vektor am Leben, auch wenn ein Scan den
+    // Index ersetzt. Nur die shared_ptr-Kopie entsteht unter dem Lock.
     const std::shared_lock lock (mutex);
     return index;
 }
@@ -479,31 +529,32 @@ const std::vector<SampleInfo>& SampleLibrary::samples() const
 std::size_t SampleLibrary::size() const
 {
     const std::shared_lock lock (mutex);
-    return index.size();
+    return index->size();
 }
 
-std::vector<const SampleInfo*> SampleLibrary::byPool (const juce::String& folderPrefix) const
+std::vector<SampleInfo> SampleLibrary::byPool (const juce::String& folderPrefix) const
 {
-    const auto prefix = normaliseSlashes (folderPrefix);
+    const auto prefix   = normaliseSlashes (folderPrefix);
+    const auto snapshot = samples();
 
-    std::vector<const SampleInfo*> result;
-    const std::shared_lock lock (mutex);
+    std::vector<SampleInfo> result;
 
-    for (const auto& info : index)
+    for (const auto& info : *snapshot)
         if (prefix.isEmpty() || info.poolFolder.startsWithIgnoreCase (prefix))
-            result.push_back (&info);
+            result.push_back (info);
 
     return result;
 }
 
-std::vector<const SampleInfo*> SampleLibrary::byRole (Role role) const
+std::vector<SampleInfo> SampleLibrary::byRole (Role role) const
 {
-    std::vector<const SampleInfo*> result;
-    const std::shared_lock lock (mutex);
+    const auto snapshot = samples();
 
-    for (const auto& info : index)
+    std::vector<SampleInfo> result;
+
+    for (const auto& info : *snapshot)
         if (info.role == role)
-            result.push_back (&info);
+            result.push_back (info);
 
     return result;
 }

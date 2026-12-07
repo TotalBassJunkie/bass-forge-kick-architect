@@ -163,23 +163,29 @@ void ConvolverView::chooseImpulseResponse()
 
     fileChooser->launchAsync (juce::FileBrowserComponent::openMode
                                   | juce::FileBrowserComponent::canSelectFiles,
-                              [this] (const juce::FileChooser& chooser)
+                              [weak = juce::Component::SafePointer<ConvolverView> (this)]
+                              (const juce::FileChooser& chooser)
     {
+        if (weak == nullptr)
+            return;
+
         const auto file = chooser.getResult();
 
         if (file == juce::File {} || ! file.existsAsFile())
             return;
 
-        if (auto* convolver = moduleAs<ConvolverModule>())
+        auto& self = *weak;
+
+        if (auto* convolver = self.moduleAs<ConvolverModule>())
         {
             convolver->setImpulsePath (file.getFullPathName());
 
             // IR-Pfad liegt als `ir`-Property im Modulzustand; der Writeback
             // zieht ihn in den Ketten-Zustand (und damit ins Preset).
-            proc.writeBackModuleStates();
+            self.proc.writeBackModuleStates();
         }
 
-        refresh();
+        self.refresh();
     });
 }
 

@@ -26,10 +26,15 @@ namespace
         for (int e = 0; e < kNumExtensions; ++e)
         {
             juce::Array<juce::File> found;
-            directory.findChildFiles (found, juce::File::findFiles, true, extensions[e]);
+            // H17: Symlinks/Junctions nicht verfolgen (Zyklen, Pfad-Traversal).
+            directory.findChildFiles (found, juce::File::findFiles, true, extensions[e],
+                                      juce::File::FollowSymlinks::no);
 
             for (const auto& file : found)
             {
+                if (file.isSymbolicLink())
+                    continue;
+
                 const auto path = file.getFullPathName();
 
                 if (seen.contains (path, true))
