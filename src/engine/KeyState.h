@@ -45,6 +45,14 @@ public:
     /** Chip-Text: "AUTO A#", "FIX G", "X", "A#+G#" (erkannt + fest). */
     juce::String chipText() const;
 
+    /**
+     * Baut den Chip-Zustand aus einem Kick-Zustand (Modus, fester Grundton und
+     * erkannter Grundton nach P-Flag, KEY-TRACK-Slots zuerst). Reine Funktion:
+     * liest keinen Prozessor, kann also mit einem schon gelesenen Zustand
+     * (z. B. dem des Timer-Ticks) ohne weiteres `captureState()` laufen.
+     */
+    static KeyStateHolder fromState (const KickState& state);
+
     /** Prioritaet eines Parts nach dem P-Flag (B-121): kleiner = wichtiger. */
     static int priorityForRole (Role role) noexcept;   // Crunch 0, Rumble 1, Rest 2
 

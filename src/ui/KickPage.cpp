@@ -802,14 +802,27 @@ KickPage::KickPage (PluginProcessor& processor)
     // --- KEY-Chip (B-122) -------------------------------------------------
     keyHolder = std::make_unique<KeyStateHolder>();
     keyChip   = std::make_unique<KeyChip> (*keyHolder);
-    keyChip->onChange = [this] { keyChip->repaint(); };
 
-    // M20: Die Tonart-Erkennung (KeyDetector/KeyTracker) ist nicht an die Engine
-    // angeschlossen; ein klickbarer Modus waere eine Insel ohne Wirkung. Bis zur
-    // Anbindung bleibt der Chip als Anzeige sichtbar, aber gesperrt.
-    keyChip->setEnabled (false);
-    keyChip->setAlpha (0.5f);
-    keyChip->setTooltip ("KEY: Tonart-Erkennung noch nicht an die Engine angebunden");
+    // M20: Der Chip ist an die Engine angebunden (KEY TRACK, N2). Der Holder ist
+    // nur die Anzeige-Spiegelung des Kick-Zustands; `syncFromProcessor()` fuellt
+    // ihn aus dem ohnehin gelesenen Zustand (kein zweites `captureState()`).
+    keyChip->onModeChanged = [this] (KeyChipMode mode)
+    {
+        // Beim Wechsel auf FIX ohne gewaehlten Grundton: erkannten Grundton uebernehmen.
+        if (mode == KeyChipMode::fixed && keyHolder->fixedRoot() < 0 && keyHolder->detectedRoot() >= 0)
+            proc.setKeyFixedRoot (keyHolder->detectedRoot());
+
+        proc.setKeyMode (mode);
+        refreshKeyChip (proc.getKeyState());
+    };
+    keyChip->onRootChosen = [this] (int rootNote)
+    {
+        proc.setKeyFixedRoot (rootNote);
+        proc.setKeyMode (KeyChipMode::fixed);
+        refreshKeyChip (proc.getKeyState());
+    };
+    keyChip->setTooltip ("KEY TRACK: Klick wechselt AUTO (erkannter Grundton der KEY-Slots), "
+                         "FIX (fester Grundton) und X (aus). Rechtsklick waehlt den festen Grundton C..B.");
     addAndMakeVisible (*keyChip);
 
     // --- Style-Sidebar (B-82) ---------------------------------------------
@@ -1003,9 +1016,27 @@ void KickPage::updateToolbarLook()
     loopButton.setToggleState (loopEnabled, juce::dontSendNotification);
 }
 
+void KickPage::refreshKeyChip (const KeyStateHolder& fresh)
+{
+    if (keyHolder == nullptr)
+        return;
+
+    const auto changed = keyHolder->chipText() != fresh.chipText()
+                      || keyHolder->mode() != fresh.mode();
+
+    *keyHolder = fresh;
+
+    if (changed && keyChip != nullptr)
+        keyChip->repaint();
+}
+
 void KickPage::syncFromProcessor()
 {
     const auto state = proc.captureState();
+
+    // KEY-Chip aus demselben Zustand: deckt Editor-Oeffnen, Sample laden/leeren,
+    // KEY-TRACK-Schalter, Preset-Laden und Undo/Redo ab, ohne weiteres captureState().
+    refreshKeyChip (KeyStateHolder::fromState (state));
 
     for (auto& card : cards)
         if (card != nullptr)

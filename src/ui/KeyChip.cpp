@@ -49,8 +49,12 @@ bool KeyChip::cycleMode()
     if (! isEnabled())
         return false;
 
-    state.setMode ((KeyChipMode) (((int) state.mode() + 1) % 3));
+    const auto next = (KeyChipMode) (((int) state.mode() + 1) % 3);
+    state.setMode (next);
     repaint();
+
+    if (onModeChanged)
+        onModeChanged (next);
 
     if (onChange)
         onChange();
@@ -58,9 +62,53 @@ bool KeyChip::cycleMode()
     return true;
 }
 
-void KeyChip::mouseDown (const juce::MouseEvent&)
+bool KeyChip::chooseRoot (int keyNote)
 {
-    cycleMode();
+    if (! isEnabled() || keyNote < 0 || keyNote > 11)
+        return false;
+
+    state.setFixedRoot (keyNote);
+    state.setMode (KeyChipMode::fixed);
+    repaint();
+
+    if (onRootChosen)
+        onRootChosen (keyNote);
+
+    if (onChange)
+        onChange();
+
+    return true;
+}
+
+void KeyChip::showRootMenu()
+{
+    if (! isEnabled())
+        return;
+
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("FIXED ROOT");
+
+    const auto fixed = state.mode() == KeyChipMode::fixed ? state.fixedRoot() : -1;
+
+    for (int note = 0; note < 12; ++note)
+        menu.addItem (note + 1, noteName (note), true, note == fixed);
+
+    juce::Component::SafePointer<KeyChip> self (this);
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this),
+                        [self] (int result)
+                        {
+                            if (self != nullptr && result >= 1 && result <= 12)
+                                self->chooseRoot (result - 1);
+                        });
+}
+
+void KeyChip::mouseDown (const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu())
+        showRootMenu();
+    else
+        cycleMode();
 }
 
 int KeyChip::preferredWidth() const noexcept

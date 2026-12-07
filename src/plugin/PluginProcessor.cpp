@@ -739,36 +739,7 @@ void PluginProcessor::setSlotKeyTracked (int slot, bool shouldTrack)
 
 KeyStateHolder PluginProcessor::getKeyState() const
 {
-    const auto state = captureState();
-
-    KeyStateHolder holder;
-    holder.setMode ((KeyChipMode) state.getKeyMode());
-    holder.setFixedRoot (state.getKeyFixedRoot());
-
-    // Erkannter Grundton: wichtigster Slot nach P-Flag, KEY-TRACK-Slots zuerst.
-    const auto order = KeyStateHolder::slotsByPriority (state);
-    int detected = -1;
-
-    for (const bool trackedOnly : { true, false })
-    {
-        for (const int slot : order)
-        {
-            if (trackedOnly && ! state.isKeyTracked (slot))
-                continue;
-
-            if (state.getSample (slot).has_value() && state.getSampleRoot (slot) >= 0)
-            {
-                detected = state.getSampleRoot (slot);
-                break;
-            }
-        }
-
-        if (detected >= 0)
-            break;
-    }
-
-    holder.setDetectedRoot (detected);
-    return holder;
+    return KeyStateHolder::fromState (captureState());
 }
 
 void PluginProcessor::setKeyMode (KeyChipMode mode)

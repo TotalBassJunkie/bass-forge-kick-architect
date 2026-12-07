@@ -123,7 +123,8 @@ gerade arbeitet, und bleibt an derselben Stelle.
 **KICK-Seite:** Transportzeile (PLAY, LOOP, DEMO, KEY, BPM, MASTER, Sicht,
 Export), darunter links die Style-Leiste (RANDOMIZE, CHAOS, Styles, ADD STYLE)
 und rechts der grosse Visualiser ueber dem Raster aus 6x2 Slot-Karten mit
-Statuszeile.
+Statuszeile. Der KEY-Chip ist an KEY TRACK angebunden: Linksklick schaltet
+AUTO -> FIX -> X, Rechtsklick oeffnet das Grundton-Menue (C..B) fuer FIX.
 
 **Slot-Karte (174 px):** Rollenband mit Rollenfarbe, Seiten-Schalter und
 Rollenname; Namenszeile mit Dauer; drei Regler (VOL/PITCH/STRETCH) auf Seite 1,

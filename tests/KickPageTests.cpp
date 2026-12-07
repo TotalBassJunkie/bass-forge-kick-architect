@@ -577,8 +577,9 @@ TEST_CASE ("KICK-Seite M18: 50 Reglerereignisse -> hoechstens ein Visualiser-Ref
     CHECK (vis.refreshCount() == refreshesBefore + 1);
 }
 
-// M20: der KEY-Chip ist ohne Engine-Anbindung gesperrt und erklaert warum.
-TEST_CASE ("KICK-Seite: KEY-Chip ist gesperrt und hat einen Tooltip (M20)", "[ui][kickpage]")
+// M20: der KEY-Chip ist an die Engine angebunden (KEY TRACK, N2): aktiv, mit Tooltip,
+// und ein Klick aendert den Modus im Prozessor.
+TEST_CASE ("KICK-Seite: KEY-Chip ist freigeschaltet und verdrahtet (M20)", "[ui][kickpage][keytrack]")
 {
     JuceGuiScope gui;
 
@@ -588,12 +589,118 @@ TEST_CASE ("KICK-Seite: KEY-Chip ist gesperrt und hat einen Tooltip (M20)", "[ui
     KickPage page (proc);
 
     REQUIRE (page.keyChipView() != nullptr);
-    REQUIRE_FALSE (page.keyChipView()->isEnabled());
-    REQUIRE (page.keyChipView()->getTooltip().isNotEmpty());
+    REQUIRE (page.keyChipView()->isEnabled());
+    REQUIRE (page.keyChipView()->getAlpha() == 1.0f);
 
-    const auto before = page.keyState().mode();
-    REQUIRE_FALSE (page.keyChipView()->cycleMode());
-    REQUIRE (page.keyState().mode() == before);
+    const auto tip = page.keyChipView()->getTooltip();
+    REQUIRE (tip.containsIgnoreCase ("AUTO"));
+    REQUIRE (tip.containsIgnoreCase ("FIX"));
+    REQUIRE_FALSE (tip.containsIgnoreCase ("noch nicht"));
+
+    // AUTO -> FIX -> X -> AUTO, jeweils im Prozessor sichtbar.
+    REQUIRE (proc.getKeyState().mode() == KeyChipMode::autoDetect);
+
+    REQUIRE (page.keyChipView()->cycleMode());
+    CHECK (proc.getKeyState().mode() == KeyChipMode::fixed);
+    CHECK (page.keyState().mode() == KeyChipMode::fixed);
+
+    REQUIRE (page.keyChipView()->cycleMode());
+    CHECK (proc.getKeyState().mode() == KeyChipMode::off);
+    CHECK (proc.getKeyState().chipText() == "X");
+
+    REQUIRE (page.keyChipView()->cycleMode());
+    CHECK (proc.getKeyState().mode() == KeyChipMode::autoDetect);
+}
+
+TEST_CASE ("KICK-Seite: KEY-Chip FIX + Grundton wirkt im Prozessor", "[ui][kickpage][keytrack]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 128);
+
+    KickPage page (proc);
+
+    REQUIRE (page.keyChipView()->chooseRoot (7));   // G
+    CHECK (proc.getKeyState().mode() == KeyChipMode::fixed);
+    CHECK (proc.getKeyState().effectiveRoot() == 7);
+    CHECK (page.keyState().chipText() == "FIX G");
+
+    REQUIRE (page.keyChipView()->chooseRoot (2));   // D
+    CHECK (proc.getKeyState().effectiveRoot() == 2);
+
+    // Ungueltige Noten und ein gesperrter Chip aendern nichts.
+    CHECK_FALSE (page.keyChipView()->chooseRoot (12));
+    CHECK_FALSE (page.keyChipView()->chooseRoot (-1));
+    CHECK (proc.getKeyState().effectiveRoot() == 2);
+
+    page.keyChipView()->setEnabled (false);
+    CHECK_FALSE (page.keyChipView()->chooseRoot (5));
+    CHECK (proc.getKeyState().effectiveRoot() == 2);
+}
+
+TEST_CASE ("KICK-Seite: KEY-Chip-Text folgt dem erkannten Grundton eines KEY-TRACK-Slots",
+           "[ui][kickpage][keytrack]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 128);
+
+    KickPage page (proc);
+    page.syncFromProcessor();
+    CHECK (page.keyState().chipText() == "AUTO");
+
+    juce::String error;
+    proc.setSlotKeyTracked (1, true);
+    REQUIRE (proc.setSlotSample (1, writeTestSample ("key-chip-a440.wav", 0.5, 440.0), error));
+
+    page.syncFromProcessor();
+    CHECK (page.keyState().detectedRoot() == 9);
+    CHECK (page.keyState().chipText() == "A");
+
+    // Leeren nimmt den Grundton wieder weg.
+    proc.clearSlotSample (1);
+    page.syncFromProcessor();
+    CHECK (page.keyState().chipText() == "AUTO");
+
+    // Zustand zurueckspielen (Preset/Undo-Weg): der Chip folgt ohne weiteres Zutun.
+    REQUIRE (proc.setSlotSample (1, writeTestSample ("key-chip-a440b.wav", 0.5, 440.0), error));
+    auto state = proc.captureState();
+    state.setKeyMode ((int) KeyChipMode::off);
+    proc.applyState (state);
+    page.syncFromProcessor();
+    CHECK (page.keyState().mode() == KeyChipMode::off);
+    CHECK (page.keyState().chipText() == "X");
+}
+
+TEST_CASE ("KICK-Seite: KEY-Chip-Aktualisierung liest den Zustand nicht zusaetzlich",
+           "[ui][kickpage][keytrack]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 128);
+
+    KickPage page (proc);
+    page.syncFromProcessor();
+
+    // Kosten des Visualisers allein (er liest den Zustand selbst).
+    const auto visBefore = proc.getCaptureStateCount();
+    page.visualizer().refresh();
+    const auto visCost = proc.getCaptureStateCount() - visBefore;
+
+    // Ein Tick (syncFromProcessor) = ein eigenes Lesen + Visualiser. Der Chip
+    // nutzt den gelesenen Zustand mit, statt getKeyState()/captureState() zu rufen.
+    const auto before = proc.getCaptureStateCount();
+    page.syncFromProcessor();
+    CHECK (proc.getCaptureStateCount() - before == 1 + visCost);
+
+    // Reines Zeichnen und Abfragen des Chips lesen nie den Zustand.
+    const auto beforePaint = proc.getCaptureStateCount();
+    renderOnce (page, 1180, 720);
+    page.keyChipView()->repaint();
+    CHECK (proc.getCaptureStateCount() == beforePaint);
 }
 
 // H1-Rest: Ein PITCH-/STRETCH-Zug rendert nicht je Schritt per WSOLA, sondern

@@ -167,7 +167,7 @@ public:
     /** KEY-Chip im Transport (Diagnose/Test); nullptr vor dem Aufbau. */
     KeyChip* keyChipView() const noexcept { return keyChip.get(); }
 
-    /** KEY-Zustand der Seite (Modus, erkannter und fester Grundton). */
+    /** KEY-Zustand der Seite (Anzeige-Spiegel des Kick-Zustands; Modus, erkannter und fester Grundton). */
     KeyStateHolder& keyState() noexcept { return *keyHolder; }
 
     /** Schreibt den aktuellen Kick als WAV in den Exports-Ordner (B-110). */
@@ -205,6 +205,9 @@ private:
     void toggleLoop();
     void updateToolbarLook();
     void triggerKick();
+
+    /** Uebernimmt einen frischen KEY-Zustand in den Chip (zeichnet nur bei Aenderung neu). */
+    void refreshKeyChip (const KeyStateHolder& fresh);
 
     /** Startet die Ablaufanzeige im Visualiser (bei Trigger/Play). */
     void pulseVisualizer();
