@@ -7,11 +7,18 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "ui/UiScaler.h"
+#include "plugin/PluginEditor.h"
 
 // B-89: Fenster-Resize, UIScaler und HiDPI (70..200 %).
 
 using namespace bfka;
 using Catch::Matchers::WithinAbs;
+
+// N21: UiScaler dupliziert die Editor-Masse, um PluginEditor.h nicht einzubinden.
+static_assert (UiScaler::kDesignWidth     == PluginEditor::kDefaultWidth,  "UiScaler/Editor Breite");
+static_assert (UiScaler::kDesignHeight    == PluginEditor::kDefaultHeight, "UiScaler/Editor Hoehe");
+static_assert (UiScaler::kEditorMinWidth  == PluginEditor::kMinWidth,      "UiScaler/Editor Min-Breite");
+static_assert (UiScaler::kEditorMinHeight == PluginEditor::kMinHeight,     "UiScaler/Editor Min-Hoehe");
 
 namespace
 {
@@ -66,21 +73,44 @@ TEST_CASE ("Scaler: Fenstergroesse", "[ui][scaler]")
     JuceGuiScope gui;
 
     const auto b = UiScaler::windowBoundsFor (100);
-    REQUIRE (b.getWidth() == 1180);
-    REQUIRE (b.getHeight() == 760);
+    REQUIRE (b.getWidth() == UiScaler::kDesignWidth);
+    REQUIRE (b.getHeight() == UiScaler::kDesignHeight);
 
     const auto b2 = UiScaler::windowBoundsFor (200);
-    REQUIRE (b2.getWidth() == 2360);
+    REQUIRE (b2.getWidth() == 2 * UiScaler::kDesignWidth);
 }
 
 TEST_CASE ("Scaler: Lesbarkeit im erlaubten Bereich", "[ui][scaler]")
 {
     JuceGuiScope gui;
 
-    REQUIRE (UiScaler::isReadable (70));
+    // 70 % lag frueher faelschlich im lesbaren Bereich (N21): Fenster < Editor-Minimum.
+    REQUIRE_FALSE (UiScaler::isReadable (70));
     REQUIRE (UiScaler::isReadable (100));
     REQUIRE (UiScaler::isReadable (200));
     REQUIRE_FALSE (UiScaler::isReadable (50));
+}
+
+TEST_CASE ("Scaler: isReadable prueft Editor-Minimum", "[ui][scaler]")
+{
+    JuceGuiScope gui;
+
+    // 70 % von 1280x840 = 896x588, unter dem Editor-Minimum 1100x700.
+    const auto small = UiScaler::windowBoundsFor (70);
+    REQUIRE (small.getWidth() < UiScaler::kEditorMinWidth);
+    REQUIRE_FALSE (UiScaler::isReadable (70));
+    REQUIRE_FALSE (UiScaler::isReadable (80));
+
+    REQUIRE (UiScaler::isReadable (100));
+}
+
+TEST_CASE ("Scaler: effectiveScale multipliziert Prozent und DPI", "[ui][scaler]")
+{
+    JuceGuiScope gui;
+
+    juce::Component c;
+    const auto dpi = juce::Component::getApproximateScaleFactorForComponent (&c);
+    REQUIRE_THAT (UiScaler::effectiveScale (c, 150), WithinAbs (1.5 * dpi, 1e-5));
 }
 
 TEST_CASE ("Scaler: applyTo setzt Groesse und Transformation", "[ui][scaler]")
@@ -91,7 +121,9 @@ TEST_CASE ("Scaler: applyTo setzt Groesse und Transformation", "[ui][scaler]")
     UiScaler s;
     s.applyTo (root, 150);
 
-    REQUIRE (root.getWidth() == 1770);
-    REQUIRE (root.getHeight() == 1140);
-    REQUIRE (root.getTransform().mat00 > 1.49f);
+    // Ein Modell: Groesse bleibt Entwurfsgroesse, Transformation = Faktor.
+    REQUIRE (root.getWidth() == UiScaler::kDesignWidth);
+    REQUIRE (root.getHeight() == UiScaler::kDesignHeight);
+    REQUIRE_THAT (root.getTransform().mat00, WithinAbs (1.5, 1e-5));
+    REQUIRE_THAT (root.getTransform().mat11, WithinAbs (1.5, 1e-5));
 }

@@ -155,4 +155,7 @@ Ehrlich benannt, damit es nicht als „fertig" gilt:
 * **Modul-Editoren** (EQ-Kurven, Convolver, Multiband, Mid/Side) benutzen die
   Tokens, haben aber keine eigene Gestaltungsrunde bekommen.
 * **Kein Zoom-Regler:** Das Fenster ist frei skalierbar (1.100x700 bis
-  2.400x1.600). `UiScaler` bleibt ungenutzt im Baum (seine Tests laufen weiter).
+  2.400x1.600). `UiScaler` bleibt ungenutzt im Baum (seine Tests laufen weiter);
+  Modell: Wurzel behaelt Entwurfsgroesse 1280x840 plus Transformation, das
+  Host-Fenster ist Entwurfsgroesse * Faktor, `isReadable` prueft gegen das
+  Editor-Minimum 1100x700.

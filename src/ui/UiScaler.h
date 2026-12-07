@@ -11,9 +11,9 @@ namespace bfka
  * Skaliert das Editor-Fenster zwischen 70 % und 200 % (Ticket B-89).
  *
  * Die Komponenten werden NICHT nachgebaut: der Wurzelkomponente wird eine
- * Affine-Transformation zugewiesen und ihre Groesse auf die
- * Entwurfsgroesse * Faktor gesetzt. Die Entwurfsgroesse (Design) bleibt
- * die Bezugsgroesse fuer alle Layouts.
+ * Affine-Transformation (Faktor) zugewiesen, ihre Groesse bleibt die
+ * Entwurfsgroesse. Das Host-Fenster hat Entwurfsgroesse * Faktor
+ * (windowBoundsFor). Die Entwurfsgroesse bleibt die Bezugsgroesse.
  */
 class UiScaler
 {
@@ -23,9 +23,14 @@ public:
     static constexpr int kDefaultPercent = 100;
     static constexpr int kStepPercent    = 10;
 
-    /** Entwurfsgroesse ohne Skalierung. */
-    static constexpr int kDesignWidth  = 1180;
-    static constexpr int kDesignHeight = 760;
+    /** Entwurfsgroesse ohne Skalierung (= PluginEditor kDefaultWidth/-Height). */
+    static constexpr int kDesignWidth  = 1280;
+    static constexpr int kDesignHeight = 840;
+
+    /** Editor-Minimum (= PluginEditor kMinWidth/-Height; hier dupliziert,
+        damit UiScaler nicht von PluginEditor.h abhaengt). */
+    static constexpr int kEditorMinWidth  = 1100;
+    static constexpr int kEditorMinHeight = 700;
 
     UiScaler();
 
@@ -44,14 +49,16 @@ public:
     static juce::Rectangle<int> windowBoundsFor (int percent);
 
     /**
-     * true, wenn das Layout bei dieser Groesse lesbar bleibt:
-     * Mindestbreite 640 px und Mindesthoehe 400 px bei 100 %,
-     * skaliert mit dem Faktor, und beide Achsen muessen ganzzahlig
-     * mindestens 320 px behalten.
+     * true, wenn das Host-Fenster (windowBoundsFor) das Editor-Minimum
+     * kEditorMinWidth x kEditorMinHeight erreicht und der Prozentwert im
+     * erlaubten Raster liegt.
      */
     static bool isReadable (int percent);
 
-    /** Setzt Transformation und Groesse an einer Wurzelkomponente. */
+    /** Prozentfaktor mal Komponenten-DPI-Faktor (auch gebrochene DPI). */
+    static float effectiveScale (const juce::Component& c, int percent);
+
+    /** Setzt die Transformation (Faktor) und die Entwurfsgroesse an der Wurzel. */
     void applyTo (juce::Component& root) const;
 
     /** Merkt sich den Faktor in einer Komponente (Repaint). */

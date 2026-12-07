@@ -63,30 +63,27 @@ bool UiScaler::isReadable (int percent)
     if (percent < kMinPercent || percent > kMaxPercent)
         return false;
 
-    const auto p      = normalizePercent (percent);
-    const auto factor = (float) p / 100.0f;
+    // Das Host-Fenster (Entwurfsgroesse * Faktor) muss das echte
+    // Editor-Minimum erreichen, sonst wird das Layout abgeschnitten.
+    const auto bounds = windowBoundsFor (normalizePercent (percent));
 
-    // Mindestmasse des Layouts bei 100 %, mit dem Faktor skaliert.
-    const auto minWidth  = 640.0f * factor;
-    const auto minHeight = 400.0f * factor;
+    return bounds.getWidth() >= kEditorMinWidth
+           && bounds.getHeight() >= kEditorMinHeight;
+}
 
-    // Das tatsaechliche Fenster darf diese Mindestmasse nicht unterschreiten
-    // und muss auf beiden Achsen ganzzahlig mindestens 320 px behalten.
-    const auto bounds = windowBoundsFor (p);
-
-    const auto width  = (float) bounds.getWidth();
-    const auto height = (float) bounds.getHeight();
-
-    return width >= minWidth && height >= minHeight
-           && width >= 320.0f && height >= 320.0f;
+float UiScaler::effectiveScale (const juce::Component& c, int percent)
+{
+    // Prozentfaktor mal vom System/Host gelieferter (ggf. gebrochener) DPI-Faktor.
+    return (float) normalizePercent (percent) / 100.0f
+           * juce::Component::getApproximateScaleFactorForComponent (&c);
 }
 
 void UiScaler::applyTo (juce::Component& root) const
 {
+    // Ein Modell: Wurzel behaelt die Entwurfsgroesse, die Transformation
+    // skaliert. Das Host-Fenster nutzt windowBoundsFor (percent).
     root.setTransform (juce::AffineTransform::scale (scaleFactor()));
-
-    const auto bounds = windowBoundsFor (currentPercent);
-    root.setSize (bounds.getWidth(), bounds.getHeight());
+    root.setSize (kDesignWidth, kDesignHeight);
 }
 
 void UiScaler::applyTo (juce::Component& root, int percent)
