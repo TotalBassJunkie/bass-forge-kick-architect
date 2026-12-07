@@ -205,6 +205,7 @@ void DistortionModule::process (juce::AudioBuffer<float>& buffer)
     params.agc    = getParam (paramAgc) >= 0.5f;
     params.eqMode = juce::jlimit (0, 2, (int) std::lround (getParam (paramEqMode)));
     params.flip   = getParam (paramFlip) >= 0.5f;
+    params.tables = &acquireTables();
 
     for (int offset = 0; offset < numSamples; offset += preparedBlockSize)
         processChunk (buffer, numChannels, offset,
@@ -273,7 +274,7 @@ float DistortionModule::processShapedSample (float x,
                                              ChannelState& state) const noexcept
 {
     // Kurve + DRIVE-Blende: 0 % clean, 100 % exakt die Kurve.
-    const float curve = shapeImpl (x, params.mode, params.folds, params.flip);
+    const float curve = shapeImpl (x, params.mode, params.folds, params.flip, *params.tables);
     float y = x + params.drive * (curve - x);
 
     if (params.agc)
@@ -423,15 +424,16 @@ DistortionModule::Mode DistortionModule::toMode (int modeIndex) noexcept
 
 float DistortionModule::shape (float x) const noexcept
 {
-    return shapeImpl (x, currentMode(), currentFolds(), currentFlip());
+    return shapeImpl (x, currentMode(), currentFolds(), currentFlip(), publishedTables());
 }
 
 float DistortionModule::shapeForMode (int mode, float x) const noexcept
 {
-    return shapeImpl (x, toMode (mode), currentFolds(), currentFlip());
+    return shapeImpl (x, toMode (mode), currentFolds(), currentFlip(), publishedTables());
 }
 
-float DistortionModule::shapeImpl (float x, Mode mode, float folds, bool flip) const noexcept
+float DistortionModule::shapeImpl (float x, Mode mode, float folds, bool flip,
+                                  const CurveTables& tables) const noexcept
 {
     switch (mode)
     {
@@ -494,14 +496,14 @@ float DistortionModule::shapeImpl (float x, Mode mode, float folds, bool flip) c
 
         case Mode::waveshaper:
             // Freie Transferkurve: eine Linie fuer beide Haelften.
-            return lookupTable (symTable, juce::jlimit (-1.0f, 1.0f, x) * 0.5f + 0.5f);
+            return lookupTable (tables.sym, juce::jlimit (-1.0f, 1.0f, x) * 0.5f + 0.5f);
 
         case Mode::waveshaperAsym:
             // Mittelpunkt (x = 0) trennt die Haelften, jede hat ihre eigene Kurve.
             if (x < 0.0f)
-                return lookupTable (asymNegTable, juce::jlimit (-1.0f, 1.0f, x) + 1.0f);
+                return lookupTable (tables.asymNeg, juce::jlimit (-1.0f, 1.0f, x) + 1.0f);
 
-            return lookupTable (asymPosTable, juce::jlimit (0.0f, 1.0f, x));
+            return lookupTable (tables.asymPos, juce::jlimit (0.0f, 1.0f, x));
     }
 
     return 0.0f;
@@ -606,8 +608,48 @@ void DistortionModule::setState (const juce::ValueTree& state)
     setCurveNodes (parsed);
 }
 
+const DistortionModule::CurveTables& DistortionModule::acquireTables() noexcept
+{
+    // Festhalten und gegenpruefen: nach dem Eintrag in `tablesInUse` darf der
+    // Message-Thread den Slot nicht mehr beschreiben.
+    int index = publishedTable.load (std::memory_order_seq_cst);
+
+    for (;;)
+    {
+        tablesInUse.store (index, std::memory_order_seq_cst);
+
+        const int again = publishedTable.load (std::memory_order_seq_cst);
+
+        if (again == index)
+            break;
+
+        index = again;
+    }
+
+    return tableSlots[(size_t) index];
+}
+
+const DistortionModule::CurveTables& DistortionModule::publishedTables() const noexcept
+{
+    return tableSlots[(size_t) publishedTable.load (std::memory_order_acquire)];
+}
+
 void DistortionModule::rebuildCurveTables()
 {
+    // H6: in einen Slot backen, der weder veroeffentlicht noch vom Audio-Thread
+    // gehalten wird; erst danach den Index tauschen.
+    const int published = publishedTable.load (std::memory_order_seq_cst);
+    const int inUse     = tablesInUse.load (std::memory_order_seq_cst);
+
+    int target = 0;
+
+    while (target == published || target == inUse)
+        ++target;
+
+    auto& symTable     = tableSlots[(size_t) target].sym;
+    auto& asymNegTable = tableSlots[(size_t) target].asymNeg;
+    auto& asymPosTable = tableSlots[(size_t) target].asymPos;
+
     // Knoten nach x sortieren und entartete (gleiches x) entfernen.
     std::vector<WNode> sorted = nodes;
 
@@ -648,6 +690,8 @@ void DistortionModule::rebuildCurveTables()
         asymNegTable[(size_t) i] = evalCurvePath (negativeHalf, t - 1.0f);
         asymPosTable[(size_t) i] = evalCurvePath (positiveHalf, t);
     }
+
+    publishedTable.store (target, std::memory_order_seq_cst);
 }
 
 float DistortionModule::evalCurvePath (const std::vector<WNode>& path, float x) const noexcept

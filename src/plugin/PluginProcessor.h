@@ -58,7 +58,8 @@ private:
  * in `processBlock` bzw. `prepareToPlay` ein.
  */
 class PluginProcessor final : public juce::AudioProcessor,
-                              private juce::AudioProcessorValueTreeState::Listener
+                              private juce::AudioProcessorValueTreeState::Listener,
+                              private juce::AsyncUpdater
 {
 public:
     PluginProcessor();
@@ -320,6 +321,14 @@ public:
      */
     void updateModuleRenderLength();
 
+    /**
+     * H4: hat ein Modul seine Latenz live geaendert (Multiband LINEAR), werden
+     * Latenzleitungen und Host-Latenz (`setLatencySamples`) nachgezogen. Vom
+     * Message-Thread direkt, von anderen Threads (Host-Automation) per
+     * AsyncUpdater.
+     */
+    void refreshFxLatencyIfChanged();
+
     /** Meldungen des letzten Ladevorgangs. */
     juce::String getLastLoadReport() const { return lastLoadReport; }
 
@@ -379,6 +388,7 @@ private:
     // schreiben den Proxy zurueck. Die Zuordnung steht in `FxParamBridge`.
 
     /** APVTS-Listener; laeuft je nach Host auf Message- oder Audio-Thread. */
+    void handleAsyncUpdate() override { refreshFxLatencyIfChanged(); }
     void parameterChanged (const juce::String& parameterID, float newValue) override;
 
     /** Setzt einen Proxy-Wert (0...1) am Modul/Kettenplatz (ohne Zustand). */

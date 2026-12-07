@@ -72,6 +72,8 @@ void KickRenderer::setSlot (int slotIndex,
 
     auto& voice = voices[index];
     voice.prepare (preparedSampleRate, preparedBlockSize);
+    // H1: ein alter vorgerenderter Puffer gehoert zur alten Quelle.
+    voice.setPreRendered (nullptr, sourceSampleRate);
     voice.setSource (sample, sourceSampleRate);
     voice.setSettings (newSettings);
 
@@ -93,11 +95,22 @@ void KickRenderer::clearSlot (int slotIndex)
     voiceSettings[index] = VoiceSettings();
     slotHasSample[index] = false;
 
+    voices[index].setPreRendered (nullptr, preparedSampleRate);
     voices[index].setSource (nullptr, preparedSampleRate);
     voices[index].reset();
 
     updateSoloState();
     resetBodyMeasurement();
+}
+
+void KickRenderer::setSlotPreRendered (int slotIndex,
+                                       const juce::AudioBuffer<float>* buffer,
+                                       double bufferSampleRate)
+{
+    if (slotIndex < 0 || slotIndex >= kNumSlots)
+        return;
+
+    voices[(size_t) slotIndex].setPreRendered (buffer, bufferSampleRate);
 }
 
 const VoiceSettings& KickRenderer::slotSettings (int slotIndex) const noexcept

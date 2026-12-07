@@ -4,6 +4,7 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 
 #include <cmath>
+#include <limits>
 #include <memory>
 
 #include "fx/modules/DynamicEqModule.h"
@@ -359,4 +360,66 @@ TEST_CASE ("Dynamic EQ: EQ Auto Gain kompensiert statische Anhebung", "[fx][dyne
 
     REQUIRE (without > 9.0);
     REQUIRE (with < without - 2.0);
+}
+
+TEST_CASE ("Dynamic EQ: Mono-Buffer im Standardmodus bleibt endlich", "[fx][dyneq]")
+{
+    auto module = makeModule();
+    setNeutralParams (*module);
+    setParamById (*module, "channels", 1.0f);   // stereo (Standardzweig)
+    setParamById (*module, "wideDyn",  1.0f);
+
+    juce::AudioBuffer<float> buffer (1, kBlockSize);
+    double phase = 0.0;
+
+    for (int block = 0; block < 40; ++block)
+    {
+        for (int n = 0; n < kBlockSize; ++n)
+        {
+            buffer.setSample (0, n, 0.5f * (float) std::sin (phase));
+            phase += 2.0 * kPi * 440.0 / kSampleRate;
+        }
+
+        module->process (buffer);
+
+        for (int n = 0; n < kBlockSize; ++n)
+            REQUIRE (std::isfinite (buffer.getSample (0, n)));
+    }
+
+    // Die Ausgabe ist ein Signal, kein Heap-Muell: Pegel in plausibler Naehe des Eingangs.
+    REQUIRE (buffer.getMagnitude (0, 0, kBlockSize) < 2.0f);
+}
+
+TEST_CASE ("Dynamic EQ: setParam(NaN) laesst den Wert unveraendert", "[fx][dyneq]")
+{
+    auto module = makeModule();
+    setNeutralParams (*module);
+
+    const int index = paramIndex ("outGain");
+    module->setParam (index, 3.0f);
+
+    module->setParam (index, std::numeric_limits<float>::quiet_NaN());
+    REQUIRE_THAT (module->getParam (index), WithinAbs (3.0f, 1.0e-6f));
+
+    module->setParam (index, std::numeric_limits<float>::infinity());
+    REQUIRE_THAT (module->getParam (index), WithinAbs (3.0f, 1.0e-6f));
+
+    setParamById (*module, "b1_freq", std::numeric_limits<float>::quiet_NaN());
+
+    juce::AudioBuffer<float> buffer (2, kBlockSize);
+
+    for (int block = 0; block < 20; ++block)
+    {
+        for (int n = 0; n < kBlockSize; ++n)
+        {
+            const auto v = 0.3f * (float) std::sin (0.07 * (double) (block * kBlockSize + n));
+            buffer.setSample (0, n, v);
+            buffer.setSample (1, n, v);
+        }
+
+        module->process (buffer);
+
+        for (int n = 0; n < kBlockSize; ++n)
+            REQUIRE (std::isfinite (buffer.getSample (0, n)));
+    }
 }

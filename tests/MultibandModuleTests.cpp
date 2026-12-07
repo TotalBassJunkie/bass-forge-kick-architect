@@ -3,14 +3,51 @@
 
 #include <juce_audio_basics/juce_audio_basics.h>
 
+#include <atomic>
 #include <cmath>
+#include <cstdlib>
 #include <memory>
+#include <new>
 #include <vector>
 
 #include "fx/modules/MultibandModule.h"
 
 using namespace bfka;
 using Catch::Matchers::WithinAbs;
+
+// Allokationszaehler fuer den H3-Test: zaehlt nur, solange das Flag gesetzt ist.
+namespace
+{
+    std::atomic<bool> gCountAllocations { false };
+    std::atomic<long> gAllocationCount { 0 };
+}
+
+void* operator new (std::size_t size)
+{
+    if (gCountAllocations.load (std::memory_order_relaxed))
+        gAllocationCount.fetch_add (1, std::memory_order_relaxed);
+
+    if (void* p = std::malloc (size != 0 ? size : 1))
+        return p;
+
+    throw std::bad_alloc();
+}
+
+void* operator new[] (std::size_t size)
+{
+    if (gCountAllocations.load (std::memory_order_relaxed))
+        gAllocationCount.fetch_add (1, std::memory_order_relaxed);
+
+    if (void* p = std::malloc (size != 0 ? size : 1))
+        return p;
+
+    throw std::bad_alloc();
+}
+
+void operator delete (void* p) noexcept { std::free (p); }
+void operator delete[] (void* p) noexcept { std::free (p); }
+void operator delete (void* p, std::size_t) noexcept { std::free (p); }
+void operator delete[] (void* p, std::size_t) noexcept { std::free (p); }
 
 namespace
 {
@@ -335,4 +372,100 @@ TEST_CASE ("Multiband: Input-Gain skaliert das Eingangssignal", "[fx][multiband]
     const double gainDb = measureSineGainDb (*module, 100.0, 0.2);
 
     REQUIRE_THAT (gainDb, WithinAbs (-6.0, 0.3));
+}
+
+// =========================================================================
+// H3: Crossover-Ziehen im Linearphase-Modus allokiert nicht
+// =========================================================================
+
+TEST_CASE ("Multiband: Crossover-Ziehen allokiert nicht", "[fx][multiband]")
+{
+    auto module = makeModule();
+    setParamById (*module, "linear", 1.0f);
+
+    juce::AudioBuffer<float> buffer (2, kBlockSize);
+
+    const auto fill = [&buffer] (int block)
+    {
+        for (int ch = 0; ch < 2; ++ch)
+            for (int n = 0; n < kBlockSize; ++n)
+                buffer.setSample (ch, n, 0.25f * (float) std::sin (0.05 * (double) (block * kBlockSize + n)));
+    };
+
+    // Einschwingen (erste FIR-Berechnung) vor der Messung.
+    for (int block = 0; block < 4; ++block)
+    {
+        fill (block);
+        module->process (buffer);
+    }
+
+    const auto xover1 = [&] (const juce::String& id)
+    {
+        const auto& params = module->params();
+
+        for (size_t i = 0; i < params.size(); ++i)
+            if (params[i].id == id)
+                return (int) i;
+
+        return -1;
+    };
+
+    const int x1 = xover1 ("x1");
+    const int x2 = xover1 ("x2");
+    REQUIRE (x1 >= 0);
+    REQUIRE (x2 >= 0);
+
+    gAllocationCount.store (0);
+    gCountAllocations.store (true);
+
+    for (int block = 0; block < 64; ++block)
+    {
+        module->setParam (x1, 80.0f + 5.0f * (float) block);
+        module->setParam (x2, 2000.0f + 40.0f * (float) block);
+        fill (block);
+        module->process (buffer);
+    }
+
+    gCountAllocations.store (false);
+
+    INFO ("Allokationen im Audio-Pfad: " << gAllocationCount.load());
+    REQUIRE (gAllocationCount.load() == 0);
+
+    for (int n = 0; n < kBlockSize; ++n)
+        REQUIRE (std::isfinite (buffer.getSample (0, n)));
+}
+
+TEST_CASE ("Multiband: LINEAR live umschalten meldet 256 Samples und bleibt endlich", "[fx][multiband]")
+{
+    auto module = makeModule();
+
+    juce::AudioBuffer<float> buffer (2, kBlockSize);
+    buffer.clear();
+
+    REQUIRE (module->latencySamples() == 0);
+
+    for (int block = 0; block < 8; ++block)
+    {
+        if (block == 3)
+            setParamById (*module, "linear", 1.0f);
+
+        if (block == 6)
+            setParamById (*module, "linear", 0.0f);
+
+        for (int n = 0; n < kBlockSize; ++n)
+        {
+            buffer.setSample (0, n, 0.3f * (float) std::sin (0.1 * (double) (block * kBlockSize + n)));
+            buffer.setSample (1, n, buffer.getSample (0, n));
+        }
+
+        module->process (buffer);
+
+        for (int n = 0; n < kBlockSize; ++n)
+            REQUIRE (std::isfinite (buffer.getSample (0, n)));
+
+        if (block == 4)
+            REQUIRE (module->latencySamples() == 256);
+    }
+
+    REQUIRE (module->latencySamples() == 0);
 }

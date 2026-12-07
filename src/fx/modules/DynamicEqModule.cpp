@@ -186,6 +186,10 @@ void DynamicEqModule::setParam (int index, float value)
     if (index < 0 || index >= numParams)
         return;
 
+    // H10: NaN/Inf wuerden `jlimit` unveraendert passieren und die Kette dauerhaft vergiften.
+    if (! std::isfinite (value))
+        return;
+
     const auto& desc = descriptors[(size_t) index];
     paramTargets[(size_t) index].store (juce::jlimit (desc.minValue, desc.maxValue, value),
                                         std::memory_order_relaxed);
@@ -518,7 +522,8 @@ void DynamicEqModule::process (juce::AudioBuffer<float>& buffer)
             for (int n = 0; n < numSamples; ++n)
             {
                 workBuffer.setSample (0, n, buffer.getSample (0, n));
-                workBuffer.setSample (1, n, buffer.getSample (1, n));
+                // H8: Mono-Puffer duerfen nicht ueber den Kanal 1 hinauslesen.
+                workBuffer.setSample (1, n, (numChannels > 1) ? buffer.getSample (1, n) : buffer.getSample (0, n));
             }
             processChannel[0] = true;
             processChannel[1] = true;

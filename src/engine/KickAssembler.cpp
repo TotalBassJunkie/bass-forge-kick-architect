@@ -162,7 +162,11 @@ bool KickAssembler::loadSlotWithSettings (int slot,
     if (effective.trimEndSeconds <= effective.trimStartSeconds)
         effective.trimEndSeconds = sampleLength;
 
+    sampleIds[(size_t) slot] = file.getFullPathName();
+    preRendered[(size_t) slot].reset();   // alter Puffer gehoert zur alten Quelle
+
     renderer.setSlot (slot, buffers[(size_t) slot].get(), sourceRates[(size_t) slot], effective);
+    updatePreRender (slot, effective, renderer);
 
     buildEnvelope (*buffers[(size_t) slot], sourceRates[(size_t) slot], envelopes[(size_t) slot]);
     return true;
@@ -267,6 +271,8 @@ void KickAssembler::clearSlot (int slot, KickRenderer& renderer)
     // Speicher (Use-After-Free im Audio-Thread).
     renderer.clearSlot (slot);
 
+    preRendered[(size_t) slot].reset();
+    sampleIds[(size_t) slot] = {};
     buffers[(size_t) slot].reset();
     envelopes[(size_t) slot] = {};
 }
@@ -289,7 +295,41 @@ bool KickAssembler::applySlotSettings (int slot, const KickState& state, KickRen
         effective.trimEndSeconds = length;
 
     renderer.setSlotSettings (slot, effective);
+    updatePreRender (slot, effective, renderer);
     return true;
+}
+
+void KickAssembler::updatePreRender (int slot, const VoiceSettings& settings, KickRenderer& renderer)
+{
+    const auto index = (size_t) slot;
+
+    if (buffers[index] == nullptr)
+        return;
+
+    const bool needsRender = settings.mode == StretchMode::keepPitch
+                             && (std::abs (settings.pitchSemitones) > 1.0e-6
+                                 || std::abs (settings.stretchFactor - 1.0) > 1.0e-6);
+
+    std::shared_ptr<const PreRendered> next;
+
+    if (needsRender)
+    {
+        PreRenderKey key;
+        key.sampleId       = sampleIds[index];
+        key.pitchSemitones = settings.pitchSemitones;
+        key.stretchFactor  = settings.stretchFactor;
+        key.mode           = 0;   // keepPitch
+
+        next = preRenderCache.getOrRender (key, *buffers[index], sourceRates[index]);
+    }
+
+    // Erst die Voice umhaengen, dann den alten Puffer freigeben.
+    if (next != nullptr)
+        renderer.setSlotPreRendered (slot, &next->buffer, next->sampleRate);
+    else
+        renderer.setSlotPreRendered (slot, nullptr, sourceRates[index]);
+
+    preRendered[index] = std::move (next);
 }
 
 double KickAssembler::slotLengthSeconds (int slot) const noexcept

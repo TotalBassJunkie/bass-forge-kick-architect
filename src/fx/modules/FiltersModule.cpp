@@ -150,10 +150,9 @@ FiltersModule::FiltersModule()
         { "polarity", "Polarity",  0.0f,     1.0f,     1.0f, "" },
     };
 
-    values.fill (0.0f);
-
-    for (size_t i = 0; i < descriptors.size(); ++i)
-        values[i] = descriptors[i].defaultValue;
+    for (size_t i = 0; i < values.size(); ++i)
+        values[i].store (i < descriptors.size() ? descriptors[i].defaultValue : 0.0f,
+                         std::memory_order_relaxed);
 }
 
 FiltersModule::~FiltersModule() = default;
@@ -178,6 +177,10 @@ void FiltersModule::reset()
 
     combBuffer.clear();
     combWritePos = 0;
+
+    // H5: nach einem Reset keine Rampe aus altem Stand.
+    snapSmoothing   = true;
+    lastParamsValid = false;
 }
 
 void FiltersModule::setParam (int index, float value)
@@ -188,7 +191,7 @@ void FiltersModule::setParam (int index, float value)
     const auto& desc = descriptors[(size_t) index];
     const auto clamped = juce::jlimit (desc.minValue, desc.maxValue, value);
 
-    values[(size_t) index] = clamped;
+    values[(size_t) index].store (clamped, std::memory_order_relaxed);
 
     // DISPLAY-Einheiten: cutoff in Hz -> logarithmisch ist Sache der UI.
 }
@@ -198,7 +201,7 @@ float FiltersModule::getParam (int index) const
     if (! juce::isPositiveAndBelow (index, (int) numParams))
         return 0.0f;
 
-    return values[(size_t) index];
+    return values[(size_t) index].load (std::memory_order_relaxed);
 }
 
 void FiltersModule::updateCoefficients (const BlockParams& params)
@@ -393,14 +396,42 @@ void FiltersModule::process (juce::AudioBuffer<float>& buffer)
     if (numChannels <= 0 || numSamples <= 0)
         return;
 
+    const auto load = [this] (int index) noexcept
+    {
+        return values[(size_t) index].load (std::memory_order_relaxed);
+    };
+
+    // H5: stetige Parameter pro Block einpolig glaetten (5 ms), damit CUTOFF/
+    // RESO/DRIVE beim Ziehen keine Stufen in die Koeffizienten schreiben.
+    const double targetCutoff = (double) load (paramCutoff);
+    const double targetReso   = (double) load (paramReso);
+    const double targetDrive  = (double) load (paramDrive);
+
+    if (snapSmoothing)
+    {
+        smoothCutoff = targetCutoff;
+        smoothReso   = targetReso;
+        smoothDrive  = targetDrive;
+        snapSmoothing = false;
+    }
+    else
+    {
+        const double blockSeconds = (double) numSamples / juce::jmax (1.0, preparedSampleRate);
+        const double coefficient  = 1.0 - std::exp (-blockSeconds / 0.005);
+
+        smoothCutoff += (targetCutoff - smoothCutoff) * coefficient;
+        smoothReso   += (targetReso   - smoothReso)   * coefficient;
+        smoothDrive  += (targetDrive  - smoothDrive)  * coefficient;
+    }
+
     BlockParams params;
-    params.type   = (FilterType) juce::jlimit (0, 5, (int) std::lround (values[(size_t) paramType]));
-    params.poles  = 1 + juce::jlimit (0, 4, (int) std::lround (values[(size_t) paramSlope]));
+    params.type   = (FilterType) juce::jlimit (0, 5, (int) std::lround (load (paramType)));
+    params.poles  = 1 + juce::jlimit (0, 4, (int) std::lround (load (paramSlope)));
     params.cutoff = juce::jlimit (20.0f, (float) (preparedSampleRate * 0.49),
-                                  values[(size_t) paramCutoff]);
-    params.reso   = juce::jlimit (0.0f, 100.0f, values[(size_t) paramReso]) * 0.01f;
-    params.drive  = juce::jlimit (0.0f, 100.0f, values[(size_t) paramDrive]) * 0.01f;
-    params.invert = values[(size_t) paramPolarity] >= 0.5f;
+                                  (float) smoothCutoff);
+    params.reso   = juce::jlimit (0.0f, 100.0f, (float) smoothReso) * 0.01f;
+    params.drive  = juce::jlimit (0.0f, 100.0f, (float) smoothDrive) * 0.01f;
+    params.invert = load (paramPolarity) >= 0.5f;
 
     // 1) DRIVE: sanfte Saettigung vor dem Filter.
     if (params.drive > 0.0f)
@@ -419,8 +450,20 @@ void FiltersModule::process (juce::AudioBuffer<float>& buffer)
         }
     }
 
-    // 2) Filter.
-    updateCoefficients (params);
+    // 2) Filter. Koeffizienten nur bei wirksamer Aenderung neu rechnen.
+    const bool unchanged = lastParamsValid
+                           && params.type == lastParams.type
+                           && params.poles == lastParams.poles
+                           && params.invert == lastParams.invert
+                           && std::abs (params.cutoff - lastParams.cutoff) < 1.0e-4f * lastParams.cutoff
+                           && std::abs (params.reso - lastParams.reso) < 1.0e-5f;
+
+    if (! unchanged)
+    {
+        updateCoefficients (params);
+        lastParams      = params;
+        lastParamsValid = true;
+    }
 
     if (params.type == FilterType::comb)
     {

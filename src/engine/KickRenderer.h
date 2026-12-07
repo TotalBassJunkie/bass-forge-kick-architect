@@ -108,6 +108,15 @@ public:
     /** Leert einen Slot. */
     void clearSlot (int slotIndex);
 
+    /**
+     * Haengt einen vorgerenderten Puffer (KEEP PITCH, H1) an einen Slot.
+     * Der Puffer wird NICHT besessen und muss die Voice ueberleben; `nullptr`
+     * schaltet auf die Rohquelle zurueck. Message-Thread, allokiert nicht.
+     */
+    void setSlotPreRendered (int slotIndex,
+                             const juce::AudioBuffer<float>* buffer,
+                             double bufferSampleRate);
+
     /** Einstellungen eines Slots (ungueltiger Index liefert eine leere Vorlage). */
     const VoiceSettings& slotSettings (int slotIndex) const noexcept;
 

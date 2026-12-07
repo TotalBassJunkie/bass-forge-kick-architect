@@ -3,7 +3,9 @@
 
 #include <juce_audio_basics/juce_audio_basics.h>
 
+#include <atomic>
 #include <cmath>
+#include <thread>
 #include <vector>
 
 #include "fx/modules/DistortionModule.h"
@@ -827,4 +829,61 @@ TEST_CASE ("Distortion: EQ-Chip ist bei 0 aus und bei PRE/POST hoerbar", "[fx][d
     postLow.process (withPostLow);
 
     REQUIRE (rmsFrom (withPostLow, 0, 2048) < rmsFrom (referenceLow, 0, 2048) * 0.98);
+}
+
+TEST_CASE ("Distortion: setCurveNodes waehrend process() liefert endliche, begrenzte Kurven", "[fx][dist]")
+{
+    DistortionModule module;
+    configure (module, 100.0f, 8 /* waveshaper */, 2.0f, 0, 0, 0);
+
+    const auto identity = module.curveNodes();
+
+    // Zweite, ebenfalls monotone Kurve (hartes Knie).
+    std::vector<DistortionModule::WNode> steep = identity;
+
+    for (auto& node : steep)
+        node.y = juce::jlimit (-1.0, 1.0, node.y * 0.5);
+
+    std::atomic<bool> stop { false };
+    std::atomic<bool> bad  { false };
+
+    std::thread audio ([&]
+    {
+        auto buffer = makeSine (2, kBlockSize, 220.0, 0.8f);
+
+        while (! stop.load())
+        {
+            module.process (buffer);
+
+            for (int ch = 0; ch < 2; ++ch)
+                for (int n = 0; n < buffer.getNumSamples(); ++n)
+                {
+                    const auto v = buffer.getSample (ch, n);
+
+                    if (! std::isfinite (v) || std::abs (v) > 1.0001f)
+                        bad.store (true);
+                }
+
+            buffer = makeSine (2, kBlockSize, 220.0, 0.8f);
+        }
+    });
+
+    for (int i = 0; i < 3000; ++i)
+        module.setCurveNodes ((i % 2 == 0) ? steep : identity);
+
+    stop.store (true);
+    audio.join();
+
+    REQUIRE_FALSE (bad.load());
+
+    // Nach dem Tausch gilt die zuletzt gesetzte Kurve vollstaendig (monoton).
+    module.setCurveNodes (steep);
+    float previous = -2.0f;
+
+    for (int i = 0; i <= 200; ++i)
+    {
+        const float y = module.shape (-1.0f + 0.01f * (float) i);
+        REQUIRE (y >= previous - 1.0e-5f);
+        previous = y;
+    }
 }

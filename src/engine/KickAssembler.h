@@ -7,6 +7,7 @@
 
 #include "core/KickState.h"
 #include "engine/KickRenderer.h"
+#include "engine/PreRenderCache.h"
 
 namespace bfka
 {
@@ -130,6 +131,14 @@ private:
                                KickRenderer& renderer,
                                juce::StringArray& warnings);
 
+    /**
+     * H1: haelt den vorgerenderten Puffer eines Slots aktuell. Bei KEEP PITCH
+     * mit Pitch != 0 oder Stretch != 1 wird per Cache gerendert und an die Voice
+     * gehaengt, sonst schaltet die Voice auf die Rohquelle. Message-Thread
+     * (der Aufrufer haelt `ScopedAudioSuspend`).
+     */
+    void updatePreRender (int slot, const VoiceSettings& settings, KickRenderer& renderer);
+
     /** Sucht die erste WAV-Datei unterhalb eines Library-Unterordners. */
     static juce::File findFirstSample (const juce::File& contentRoot, const juce::String& subFolder);
 
@@ -143,6 +152,11 @@ private:
     /** Die geladenen Audiodaten muessen den Renderer ueberleben. */
     std::array<std::unique_ptr<juce::AudioBuffer<float>>, (size_t) KickState::kNumSlots> buffers;
     std::array<double, (size_t) KickState::kNumSlots> sourceRates {};
+
+    /** H1: Cache und die je Slot gehaltenen Vorab-Renderings (muessen die Voice ueberleben). */
+    PreRenderCache preRenderCache { 16 };
+    std::array<std::shared_ptr<const PreRendered>, (size_t) KickState::kNumSlots> preRendered;
+    std::array<juce::String, (size_t) KickState::kNumSlots> sampleIds;
 
     /** Anzeige-Huellen der geladenen Slots (B-156). */
     std::array<SampleEnvelope, (size_t) KickState::kNumSlots> envelopes;

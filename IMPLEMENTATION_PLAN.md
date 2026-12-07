@@ -22,7 +22,7 @@ Status: Complete (545 Testfaelle gruen)
 Goal: H1, H3, H4, H5, H6, H8, H9, H10.
 Success Criteria: je Fund ein Verifizieren-Test aus dem Audit.
 Tests: PitchStretchTests, Multiband/Filters/Distortion/DynamicEq/Convolver-Tests.
-Status: Not Started
+Status: Complete (555 Testfaelle gruen)
 
 ## Phase C — HOCH-UI/Library
 Goal: H12, H13, H14, H15, H16, H17.

@@ -3,6 +3,7 @@
 
 #include <juce_data_structures/juce_data_structures.h>
 
+#include <cmath>
 #include <memory>
 #include <utility>
 
@@ -686,4 +687,49 @@ TEST_CASE ("Struktur-Zustand (EQ-Baender) erreicht das Modul", "[fx]")
     const double gainDb    = 20.0 * std::log10 (outputRms / inputRms);
 
     REQUIRE_THAT (gainDb, WithinAbs (12.0, 1.5));
+}
+
+TEST_CASE ("Multiband LINEAR live: Latenz wird nachgezogen (256 Samples)", "[fx][multiband]")
+{
+    FxChain chain;
+    chain.modules.push_back (makeModule ("ott"));
+
+    FxChainProcessor chainProcessor;
+    chainProcessor.prepare (kSampleRate, kBlockSize);
+    chainProcessor.setChain (chain);
+
+    REQUIRE (chainProcessor.totalLatencySamples() == 0);
+    REQUIRE_FALSE (chainProcessor.latenciesChanged());
+
+    auto* module = chainProcessor.moduleAt (0);
+    REQUIRE (module != nullptr);
+
+    int linearIndex = -1;
+
+    for (size_t i = 0; i < module->params().size(); ++i)
+        if (module->params()[i].id == "linear")
+            linearIndex = (int) i;
+
+    REQUIRE (linearIndex >= 0);
+
+    module->setParam (linearIndex, 1.0f);
+    REQUIRE (module->latencySamples() == 256);
+    REQUIRE (chainProcessor.latenciesChanged());
+
+    chainProcessor.refreshLatencies();
+    REQUIRE (chainProcessor.totalLatencySamples() == 256);
+    REQUIRE_FALSE (chainProcessor.latenciesChanged());
+
+    // Die Kette laeuft danach mit der neuen Latenz sauber weiter.
+    juce::AudioBuffer<float> buffer (2, kBlockSize);
+    fillBuffer (buffer, 0.5f);
+    chainProcessor.process (buffer);
+
+    for (int ch = 0; ch < 2; ++ch)
+        for (int n = 0; n < kBlockSize; ++n)
+            REQUIRE (std::isfinite (buffer.getSample (ch, n)));
+
+    module->setParam (linearIndex, 0.0f);
+    chainProcessor.refreshLatencies();
+    REQUIRE (chainProcessor.totalLatencySamples() == 0);
 }

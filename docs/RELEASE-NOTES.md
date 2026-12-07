@@ -37,8 +37,9 @@ Windows x64.
   im Host.
 * **Graph-Editoren** fuer Multiband, Convolver, Dynamic EQ, Mid/Side-EQ,
   Kick Shaper und Finalizer.
-* **Pitch und Stretch.** REPITCH (Resampling) und KEEP PITCH (laengenneutral
-  per Pitch-Shifter), Stretch mit eigener WSOLA-Implementierung, Vorab-Render-
+* **Pitch und Stretch.** REPITCH (Resampling) und KEEP PITCH (Pitch ohne
+  Laengenaenderung, Stretch ohne Tonhoehenaenderung; Vorab-Render je Slot im
+  Assembler), Stretch mit eigener WSOLA-Implementierung, Vorab-Render-
   Cache fuer haeufig benutzte Einstellungen.
 * **ALIGN.** Gap-Analyse zwischen Punch und Tails, MOVE CRUNCH mit
   TIGHT/NORMAL/GENTLE, PHASE ALIGN (Korrelation im Low-End, Nudge und

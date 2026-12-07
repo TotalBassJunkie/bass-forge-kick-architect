@@ -174,6 +174,25 @@ void ConvolverModule::createEngines()
     engineIsZeroLatency = zeroLatency;
     reportedLatency     = convolutionA->getLatency();
     bKernelLoaded       = false;
+
+    prepareBypassLine();
+}
+
+void ConvolverModule::prepareBypassLine()
+{
+    const int length = reportedLatency.load (std::memory_order_relaxed);
+
+    bypassWrite = 0;
+
+    if (length > 0)
+    {
+        bypassRing.setSize (maxChannels, length, false, true, true);
+        bypassRing.clear();
+    }
+    else
+    {
+        bypassRing.setSize (0, 0, false, true, true);
+    }
 }
 
 void ConvolverModule::reprepareEngines()
@@ -193,6 +212,9 @@ void ConvolverModule::reprepareEngines()
         convolutionB->prepare (spec);
 
     reportedLatency = convolutionA->getLatency();
+
+    if (bypassRing.getNumSamples() != reportedLatency.load (std::memory_order_relaxed))
+        prepareBypassLine();
 }
 
 void ConvolverModule::loadKernelIntoEngines (IrKernel& kernel)
@@ -251,6 +273,10 @@ void ConvolverModule::reset()
 void ConvolverModule::setParam (int index, float value)
 {
     if (index < 0 || index >= (int) numParams)
+        return;
+
+    // H10: NaN/Inf wuerden `jlimit` unveraendert passieren und die Kette dauerhaft vergiften.
+    if (! std::isfinite (value))
         return;
 
     const auto& desc = descriptors[(size_t) index];
@@ -599,6 +625,22 @@ void ConvolverModule::rebuildKernel (bool synchronous)
     }
 }
 
+void ConvolverModule::publishNeutralKernel()
+{
+    auto kernel = std::make_unique<IrKernel>();
+    kernel->sampleRate = sampleRate;
+    kernel->trueStereo = false;
+    kernel->a.setSize (2, 1);
+    kernel->a.clear();
+    kernel->a.setSample (0, 0, 1.0f);
+    kernel->a.setSample (1, 0, 1.0f);
+
+    bKernelLoaded = false;
+
+    if (auto* oldKernel = pendingKernel.exchange (kernel.release()))
+        delete oldKernel;
+}
+
 bool ConvolverModule::loadImpulseFile (const juce::String& path)
 {
     juce::File file (path);
@@ -643,6 +685,7 @@ void ConvolverModule::loadImpulseFromBuffer (const juce::AudioBuffer<float>& ir,
         rawIrChannels   = 0;
         processedIrLength = 0;
         processedIrChannels = 0;
+        publishNeutralKernel();
         return;
     }
 
@@ -664,6 +707,7 @@ void ConvolverModule::setImpulsePath (const juce::String& path)
         rawIrChannels     = 0;
         processedIrLength = 0;
         processedIrChannels = 0;
+        publishNeutralKernel();
         return;
     }
 
@@ -942,8 +986,37 @@ void ConvolverModule::process (juce::AudioBuffer<float>& buffer)
     }
 
     // Ohne IR ist der Convolver neutral (Durchreichen, kein Pegelverlust).
+    // Mit der gemeldeten Engine-Latenz verzoegert, damit PDC stimmt (H9).
     if (! hasImpulseResponse())
+    {
+        const int length = bypassRing.getNumSamples();
+
+        if (length > 0 && length == reportedLatency.load (std::memory_order_relaxed))
+        {
+            const int channels = juce::jmin (numChannels, bypassRing.getNumChannels());
+
+            for (int ch = 0; ch < channels; ++ch)
+            {
+                auto* io   = buffer.getWritePointer (ch);
+                auto* ring = bypassRing.getWritePointer (ch);
+                int   pos  = bypassWrite;
+
+                for (int n = 0; n < numSamples; ++n)
+                {
+                    const float in = io[n];
+                    io[n]    = ring[pos];
+                    ring[pos] = in;
+
+                    if (++pos >= length)
+                        pos = 0;
+                }
+            }
+
+            bypassWrite = (bypassWrite + numSamples) % length;
+        }
+
         return;
+    }
 
     // ---- 1. Parameter glaetten -------------------------------------------
     const double smoothing = smoothingCoefficient (numSamples, kParameterSmoothingMs);

@@ -3,6 +3,7 @@
 
 #include <juce_audio_formats/juce_audio_formats.h>
 
+#include "core/ParameterRegistry.h"
 #include "engine/KickAssembler.h"
 #include "engine/KickRenderer.h"
 
@@ -194,4 +195,137 @@ TEST_CASE ("Sample-Referenzen werden relativ zur Library aufgeloest", "[engine][
     REQUIRE (KickAssembler::resolveSampleFile (absolute, root) == relative);
 
     root.deleteRecursively();
+}
+
+// ---------------------------------------------------------------------------
+// H1: KEEP PITCH ist ueber den Assembler angeschlossen
+// ---------------------------------------------------------------------------
+namespace
+{
+    /** Nulldurchgaenge mit Hysterese in den ersten `numSamples` Samples. */
+    int countCrossings (const juce::AudioBuffer<float>& buffer, int numSamples, float threshold)
+    {
+        int crossings = 0;
+        int lastSign = 0;
+
+        for (int i = 0; i < numSamples; ++i)
+        {
+            const auto v = buffer.getSample (0, i);
+            const int sign = v > threshold ? 1 : (v < -threshold ? -1 : 0);
+
+            if (sign == 0)
+                continue;
+
+            if (lastSign != 0 && sign != lastSign)
+                ++crossings;
+
+            lastSign = sign;
+        }
+
+        return crossings;
+    }
+
+    struct SlotMeasurement
+    {
+        int    crossings = 0;   ///< Nulldurchgaenge in den ersten 0,25 s
+        double earlyRms  = 0.0; ///< Pegel bei 0,05 ... 0,15 s
+        double lateRms   = 0.0; ///< Pegel im Fenster `lateStart` ... +0,1 s
+    };
+
+    double rmsOf (const juce::AudioBuffer<float>& buffer, double fromSeconds, double toSeconds)
+    {
+        const int start = juce::jlimit (0, buffer.getNumSamples(), (int) (fromSeconds * kSampleRate));
+        const int end   = juce::jlimit (start, buffer.getNumSamples(), (int) (toSeconds * kSampleRate));
+
+        if (end <= start)
+            return 0.0;
+
+        double sum = 0.0;
+
+        for (int i = start; i < end; ++i)
+            sum += (double) buffer.getSample (0, i) * buffer.getSample (0, i);
+
+        return std::sqrt (sum / (double) (end - start));
+    }
+
+    SlotMeasurement measureSlotZero (const juce::String& paramId, float engineeringValue,
+                                     StretchMode mode, double lateStart)
+    {
+        auto root = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                        .getChildFile ("bfka-keeppitch-test");
+        root.deleteRecursively();
+        root.createDirectory();
+
+        // 100-Hz-Sinus, 1 s.
+        writeSine (root, "Main - Punches/Techno/Keep 1 150.wav", 100.0, 1.0, 0.5f);
+
+        KickState state;
+        SampleRef ref;
+        ref.relPath  = "Main - Punches/Techno/Keep 1 150.wav";
+        ref.fileName = "Keep 1 150.wav";
+        state.setSample (0, ref);
+        state.stretchMode() = mode;
+
+        const auto* desc = ParameterRegistry::get().find (paramId);
+        REQUIRE (desc != nullptr);
+        state.setParam (paramId, desc->toNormalised (engineeringValue));
+
+        KickRenderer renderer;
+        renderer.prepare (kSampleRate, kBlockSize);
+
+        auto renderSettings = renderer.renderSettings();
+        renderSettings.cutToOneBeat = false;   // FULL SAMPLE: Laenge nicht auf einen Beat kuerzen
+        renderer.setRenderSettings (renderSettings);
+
+        KickAssembler assembler;
+        juce::StringArray warnings;
+        REQUIRE (assembler.loadOneSlot (0, state, root, renderer, warnings));
+
+        renderer.noteOn();
+
+        const int numSamples = (int) (2.5 * kSampleRate);
+        juce::AudioBuffer<float> out (2, numSamples);
+        out.clear();
+
+        for (int offset = 0; offset < numSamples; offset += kBlockSize)
+            renderer.renderNextBlock (out, offset, juce::jmin (kBlockSize, numSamples - offset));
+
+        SlotMeasurement result;
+        result.crossings = countCrossings (out, (int) (0.25 * kSampleRate), 0.005f);
+        result.earlyRms  = rmsOf (out, 0.05, 0.15);
+        result.lateRms   = rmsOf (out, lateStart, lateStart + 0.1);
+
+        root.deleteRecursively();
+        return result;
+    }
+}
+
+TEST_CASE ("Assembler + keepPitch: Grundton unveraendert bei Stretch, Laenge unveraendert bei Pitch", "[engine][assembler][pitch]")
+{
+    // Quelle: 100 Hz, 1 s. Erwartung nach 0,25 s: 100 Hz = ~50 Nulldurchgaenge.
+
+    // KEEP PITCH + Stretch 2: Grundton bleibt (50), Laenge verdoppelt (Ton bei 1,5 s).
+    const auto stretched = measureSlotZero ("l0_stretch", 2.0f, StretchMode::keepPitch, 1.5);
+    INFO ("keepPitch, Stretch 2: " << stretched.crossings << " / " << stretched.lateRms);
+    REQUIRE (stretched.crossings >= 44);
+    REQUIRE (stretched.crossings <= 56);
+    REQUIRE (stretched.lateRms > 0.3 * stretched.earlyRms);
+
+    // REPITCH + Stretch 2: Tonhoehe faellt eine Oktave (~25) - das war der Fehler H1.
+    const auto repitchStretched = measureSlotZero ("l0_stretch", 2.0f, StretchMode::repitch, 1.5);
+    INFO ("repitch, Stretch 2: " << repitchStretched.crossings);
+    REQUIRE (repitchStretched.crossings <= 32);
+
+    // KEEP PITCH + Pitch +12: Oktave hoeher (~100), Laenge bleibt (Ton bei 0,7 s).
+    const auto pitched = measureSlotZero ("l0_pitch", 12.0f, StretchMode::keepPitch, 0.7);
+    INFO ("keepPitch, Pitch +12: " << pitched.crossings << " / " << pitched.lateRms);
+    REQUIRE (pitched.crossings >= 90);
+    REQUIRE (pitched.crossings <= 110);
+    REQUIRE (pitched.lateRms > 0.3 * pitched.earlyRms);
+
+    // REPITCH + Pitch +12: Oktave hoeher, aber nur halb so lang (kein Ton bei 0,7 s).
+    const auto repitched = measureSlotZero ("l0_pitch", 12.0f, StretchMode::repitch, 0.7);
+    INFO ("repitch, Pitch +12: " << repitched.crossings << " / " << repitched.lateRms);
+    REQUIRE (repitched.crossings >= 90);
+    REQUIRE (repitched.lateRms < 0.01 * repitched.earlyRms);
 }

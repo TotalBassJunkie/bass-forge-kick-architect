@@ -169,10 +169,23 @@ void SampleVoice::updateDerived() noexcept
     const auto sourceLengthSeconds = (double) sourceSamples / activeRate;
 
     // --- Trim-Fenster ------------------------------------------------------
-    const auto trimStart = juce::jlimit (0.0, sourceLengthSeconds,
-                                         juce::jmax (0.0, voiceSettings.trimStartSeconds));
+    // Die Trim-Zeiten beziehen sich auf die Rohquelle. Ein vorgerenderter Puffer
+    // ist um den Stretch-Faktor laenger/kuerzer; das Fenster wird deshalb im
+    // Verhaeltnis der Pufferlaenge zur Rohquellenlaenge mitskaliert (H1).
+    double trimScale = 1.0;
 
-    auto trimEnd = voiceSettings.trimEndSeconds;
+    if (usePreRendered && source != nullptr && source->getNumSamples() > 0)
+    {
+        const auto rawSeconds = (double) source->getNumSamples() / safeSourceRate;
+
+        if (rawSeconds > 0.0)
+            trimScale = sourceLengthSeconds / rawSeconds;
+    }
+
+    const auto trimStart = juce::jlimit (0.0, sourceLengthSeconds,
+                                         juce::jmax (0.0, voiceSettings.trimStartSeconds * trimScale));
+
+    auto trimEnd = voiceSettings.trimEndSeconds * trimScale;
 
     // 0 oder "Ende vor Start" heisst: bis zum Ende des Samples.
     if (! (trimEnd > trimStart))

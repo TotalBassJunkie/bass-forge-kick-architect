@@ -43,6 +43,8 @@ PluginProcessor::PluginProcessor()
 
 PluginProcessor::~PluginProcessor()
 {
+    cancelPendingUpdate();
+
     const auto& registry = ParameterRegistry::get();
 
     for (int slot = 0; slot < registry.numFxSlots(); ++slot)
@@ -935,6 +937,10 @@ void PluginProcessor::applyProxyValueToModule (int slot, int proxyIndex, float n
             continue;
 
         module->setParam ((int) i, FxParamBridge::toEngineering (*mapping, value));
+
+        if (fxChain.latenciesChanged())
+            refreshFxLatencyIfChanged();
+
         return;
     }
 }
@@ -1058,6 +1064,27 @@ void PluginProcessor::rebuildEngineChain()
     updateModuleRenderLength();
 }
 
+void PluginProcessor::refreshFxLatencyIfChanged()
+{
+    if (! juce::MessageManager::getInstance()->isThisTheMessageThread())
+    {
+        triggerAsyncUpdate();
+        return;
+    }
+
+    if (! fxChain.isPrepared() || ! fxChain.latenciesChanged())
+        return;
+
+    {
+        // Die Latenzleitungen werden neu angelegt (Allokation): Audio anhalten.
+        ScopedAudioSuspend suspend (*this);
+        fxChain.refreshLatencies();
+    }
+
+    setLatencySamples (fxChain.totalLatencySamples());
+    updateHostDisplay();
+}
+
 void PluginProcessor::setFxChain (const FxChain& chain)
 {
     // K1b: `fxChain.setChain()` allokiert und bereitet Module vor. Zentrale
@@ -1130,6 +1157,9 @@ void PluginProcessor::setModuleParam (int slot, int index, float engineeringValu
     // Sofort hoerbar: atomar im Modul, kein Rebuild, kein Klick.
     module->setParam (index, clamped);
 
+    // H4: Latenz live geaendert (Multiband LINEAR) -> PDC nachziehen.
+    refreshFxLatencyIfChanged();
+
     // Gleichzeitig in den Zustand, damit der Wert im Preset landet.
     if (! moduleState->data.isValid())
         moduleState->data = juce::ValueTree (juce::Identifier ("Module"));
@@ -1182,6 +1212,7 @@ void PluginProcessor::setModuleAttribute (int slot, const juce::String& id, doub
             module->setParam ((int) i, juce::jlimit (descriptors[i].minValue,
                                                      descriptors[i].maxValue,
                                                      (float) engineeringValue));
+            refreshFxLatencyIfChanged();
 
             for (int proxy = 0; proxy < FxParamBridge::kNumProxies; ++proxy)
                 if (const auto* mapping = FxParamBridge::mapping (module->type(), proxy);

@@ -95,12 +95,16 @@ void MultibandModule::prepare (double newSampleRate, int newMaxBlockSize)
     for (auto& follower : followers)
         follower.prepare (sampleRate);
 
-    linearMode = paramTargets[pLinear].load (std::memory_order_relaxed) > 0.5f;
-    reportedLatency = linearMode ? (linearPhase.taps - 1) / 2 : 0;
+    const bool linearNow = paramTargets[pLinear].load (std::memory_order_relaxed) > 0.5f;
+    linearMode.store (linearNow, std::memory_order_relaxed);
+    reportedLatency.store (linearNow ? (linearPhase.taps - 1) / 2 : 0, std::memory_order_relaxed);
+    appliedLinear = linearNow;
 
     appliedLowXOver  = -1.0;
     appliedHighXOver = -1.0;
     appliedStages    = -1;
+    appliedFirLow    = -1.0;
+    appliedFirHigh   = -1.0;
 
     resetSignalState();
 }
@@ -115,6 +119,14 @@ void MultibandModule::resetSignalState() noexcept
     for (auto& follower : followers)
         follower.reset();
 
+    clearCrossoverState();
+
+    for (int b = 0; b < numBands; ++b)
+        lastBandGainDb[b].store (0.0f, std::memory_order_relaxed);
+}
+
+void MultibandModule::clearCrossoverState() noexcept
+{
     for (int ch = 0; ch < maxChannels; ++ch)
     {
         auto& filters = minPhase[(size_t) ch];
@@ -134,9 +146,6 @@ void MultibandModule::resetSignalState() noexcept
             linearPhase.writePos[(size_t) ch] = 0;
         }
     }
-
-    for (int b = 0; b < numBands; ++b)
-        lastBandGainDb[b].store (0.0f, std::memory_order_relaxed);
 }
 
 void MultibandModule::setParam (int index, float value)
@@ -151,8 +160,12 @@ void MultibandModule::setParam (int index, float value)
 
     if (index == (int) pLinear)
     {
-        linearMode = clamped > 0.5f;
-        reportedLatency = linearMode ? (linearPhase.taps - 1) / 2 : 0;
+        // H4: atomar; der Audio-Thread schaltet am naechsten Blockanfang um.
+        // Die Latenz meldet sich sofort; der Host-Weg (`setLatencySamples`)
+        // laeuft ueber `FxChainProcessor::refreshLatencies()`.
+        const bool linearNow = clamped > 0.5f;
+        reportedLatency.store (linearNow ? (linearPhase.taps - 1) / 2 : 0, std::memory_order_relaxed);
+        linearMode.store (linearNow, std::memory_order_relaxed);
     }
 }
 
@@ -179,11 +192,10 @@ double MultibandModule::smoothingCoefficient (int numSamples, double timeMs) con
     return 1.0 - std::exp (-blockSeconds / (std::max (0.001, timeMs) * 0.001));
 }
 
-std::vector<float> MultibandModule::designLowPassFIR (int taps, double cutoffHz, double sampleRateToUse)
+void MultibandModule::fillLowPassFIR (float* destination, int taps, double cutoffHz, double sampleRateToUse) noexcept
 {
-    taps = (taps % 2 == 0) ? taps + 1 : taps;
-
-    std::vector<float> coefficients ((size_t) taps, 0.0f);
+    if (destination == nullptr || taps <= 0)
+        return;
 
     const double nyquist = 0.5 * sampleRateToUse;
     const double fc      = std::clamp (cutoffHz, 10.0, nyquist * 0.95) / sampleRateToUse;
@@ -202,24 +214,23 @@ std::vector<float> MultibandModule::designLowPassFIR (int taps, double cutoffHz,
         const double window = 0.5 - 0.5 * std::cos (2.0 * dsp::kPi * (double) n / (double) (taps - 1));
         const double value  = sinc * window;
 
-        coefficients[(size_t) n] = (float) value;
+        destination[n] = (float) value;
         sum += value;
     }
 
     if (std::abs (sum) > 1.0e-12)
-        for (auto& coefficient : coefficients)
-            coefficient = (float) ((double) coefficient / sum);
-
-    return coefficients;
+        for (int n = 0; n < taps; ++n)
+            destination[n] = (float) ((double) destination[n] / sum);
 }
 
-void MultibandModule::updateLinearPhaseCoefficients (double lowHz, double highHz)
+void MultibandModule::updateLinearPhaseCoefficients (double lowHz, double highHz) noexcept
 {
-    if ((int) firLow.size() != linearPhase.taps)
+    // `taps` ist ungerade (prepare()); vorbelegter Speicher, keine Allokation.
+    if ((int) firLow.size() != linearPhase.taps || (int) firHigh.size() != linearPhase.taps)
         return;
 
-    firLow  = designLowPassFIR (linearPhase.taps, lowHz,  sampleRate);
-    firHigh = designLowPassFIR (linearPhase.taps, highHz, sampleRate);
+    fillLowPassFIR (firLow.data(),  linearPhase.taps, lowHz,  sampleRate);
+    fillLowPassFIR (firHigh.data(), linearPhase.taps, highHz, sampleRate);
 }
 
 void MultibandModule::updateMinimumPhaseCoefficients (double lowHz, double highHz, int stages) noexcept
@@ -298,11 +309,31 @@ void MultibandModule::process (juce::AudioBuffer<float>& buffer)
         || appliedStages != stages)
     {
         updateMinimumPhaseCoefficients (lowXOver, highXOver, stages);
-        updateLinearPhaseCoefficients (lowXOver, highXOver);
 
         appliedLowXOver  = lowXOver;
         appliedHighXOver = highXOver;
         appliedStages    = stages;
+    }
+
+    // H4: Moduswechsel nur am Blockanfang; der Verlaufszustand beginnt sauber.
+    const bool useLinear = linearMode.load (std::memory_order_relaxed);
+
+    if (useLinear != appliedLinear)
+    {
+        clearCrossoverState();
+        appliedLinear  = useLinear;
+        appliedFirLow  = -1.0;
+        appliedFirHigh = -1.0;
+    }
+
+    // H3: FIR nur im linearen Modus und nur bei Aenderung, ohne Allokation.
+    if (useLinear
+        && (std::abs (lowXOver - appliedFirLow) > 1.0e-6
+            || std::abs (highXOver - appliedFirHigh) > 1.0e-6))
+    {
+        updateLinearPhaseCoefficients (lowXOver, highXOver);
+        appliedFirLow  = lowXOver;
+        appliedFirHigh = highXOver;
     }
 
     const double inputGain    = dsp::dbToGain (inputGainDb);
@@ -319,7 +350,6 @@ void MultibandModule::process (juce::AudioBuffer<float>& buffer)
 
     double gainAccumulator[numBands] { 0.0, 0.0, 0.0 };
 
-    const bool   useLinear = linearMode;
     const int    taps      = linearPhase.taps;
     const float* firLowPtr  = firLow.data();
     const float* firHighPtr = firHigh.data();

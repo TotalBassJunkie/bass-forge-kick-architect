@@ -71,8 +71,7 @@ public:
 
     void process (juce::AudioBuffer<float>& buffer) override;
 
-    int latencySamples() const noexcept override { return reportedLatency; }
-
+    int latencySamples() const noexcept override { return reportedLatency.load (std::memory_order_relaxed); }
     double tailSeconds() const noexcept override;
 
     juce::String displayName() const override { return "Convolver"; }
@@ -158,6 +157,12 @@ private:
     void rebuildKernel (bool synchronous);
     void loadKernelIntoEngines (IrKernel& kernel);
 
+    /** H9: neutraler 2x1-Dirac ersetzt eine entfernte IR in den Engines. */
+    void publishNeutralKernel();
+
+    /** H9: Verzoegerungsleitung fuer den IR-losen Durchreichpfad (Message-Thread). */
+    void prepareBypassLine();
+
     bool loadImpulseFile (const juce::String& path);
 
     static void applyTimeEnvelope (juce::AudioBuffer<float>& ir, double sampleRateToUse,
@@ -187,12 +192,13 @@ private:
 
     // --- IR-Quelle (Message-Thread) ---------------------------------------
     juce::AudioBuffer<float> rawIr;
-    double rawIrSampleRate = 0.0;
-    int    rawIrChannels   = 0;
+    // H9: vom Message-Thread geschrieben, von `process()`/UI gelesen.
+    std::atomic<double> rawIrSampleRate { 0.0 };
+    std::atomic<int>    rawIrChannels   { 0 };
 
     juce::String irPath;
 
-    int processedIrLength   = 0;
+    std::atomic<int> processedIrLength { 0 };
     int processedIrChannels = 0;
 
     std::array<float, numCurvePoints> eqCurve {};
@@ -204,7 +210,7 @@ private:
     // --- Engine (Audio-Thread) --------------------------------------------
     std::unique_ptr<juce::dsp::Convolution> convolutionA;
     std::unique_ptr<juce::dsp::Convolution> convolutionB;
-    bool bKernelLoaded = false;
+    std::atomic<bool> bKernelLoaded { false };
 
     juce::AudioBuffer<float> inputA;
     juce::AudioBuffer<float> inputB;
@@ -212,6 +218,11 @@ private:
     juce::AudioBuffer<float> outputB;
 
     juce::AudioBuffer<float> wetBuffer;
+
+    // Ohne IR wird um die gemeldete Engine-Latenz verzoegert durchgereicht, damit
+    // gemeldete und tatsaechliche Latenz zusammenpassen (H9).
+    juce::AudioBuffer<float> bypassRing;
+    int bypassWrite = 0;
 
     // Predelay-Ringe
     std::array<std::vector<float>, (size_t) maxChannels> predelayLines;
@@ -243,7 +254,7 @@ private:
     double appliedWidth   = 1.0;
 
     bool  prepared       = false;
-    int   reportedLatency = 0;
+    std::atomic<int> reportedLatency { 0 };
     bool  engineIsZeroLatency = true;
 
     juce::AudioFormatManager formatManager;

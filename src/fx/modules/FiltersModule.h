@@ -1,5 +1,7 @@
 #pragma once
 
+#include <atomic>
+
 #include "fx/FxModule.h"
 
 namespace bfka
@@ -71,7 +73,17 @@ private:
     static constexpr int kMaxChannels = 2;
 
     std::vector<FxParamDesc> descriptors;
-    std::array<float, (size_t) numParams> values {};
+    /** H5: Message-Thread schreibt, Audio-Thread liest (relaxed, wie Distortion). */
+    std::array<std::atomic<float>, (size_t) numParams> values {};
+
+    // Geglaettete Blockkopie der stetigen Parameter (nur Audio-Thread).
+    double smoothCutoff = 1000.0;
+    double smoothReso   = 20.0;
+    double smoothDrive  = 0.0;
+    bool   snapSmoothing = true;       ///< naechster Block uebernimmt die Zielwerte ohne Rampe
+
+    BlockParams lastParams;
+    bool        lastParamsValid = false;
 
     double preparedSampleRate = 48000.0;
     int    preparedBlockSize  = 512;

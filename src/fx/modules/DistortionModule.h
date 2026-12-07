@@ -202,6 +202,14 @@ private:
     // -----------------------------------------------------------------------
     // Laufzeit-Parameter eines Blocks (einmal pro Block aus den Atomics gelesen)
     // -----------------------------------------------------------------------
+    /** Gebackene Waveshaper-Tabellen (H6). */
+    struct CurveTables
+    {
+        std::array<float, (size_t) kCurveTableSize> sym {};
+        std::array<float, (size_t) kCurveTableSize> asymNeg {};
+        std::array<float, (size_t) kCurveTableSize> asymPos {};
+    };
+
     struct Params
     {
         float drive  = 0.0f;
@@ -210,6 +218,7 @@ private:
         bool  agc    = true;
         int   eqMode = 0;
         bool  flip   = false;
+        const CurveTables* tables = nullptr;   ///< H6: pro Block gehaltener Snapshot
     };
 
     /** Kanal-Zustand fuer AGC und Tilt-EQ. */
@@ -257,7 +266,7 @@ private:
     void clampRange (juce::AudioBuffer<float>& buffer, int numChannels, int startSample, int numSamples) const noexcept;
 
     // --- Transferfunktionen -----------------------------------------------
-    float shapeImpl (float x, Mode mode, float folds, bool flip) const noexcept;
+    float shapeImpl (float x, Mode mode, float folds, bool flip, const CurveTables& tables) const noexcept;
 
     // --- Kurven-Interpolation ---------------------------------------------
     void rebuildCurveTables();
@@ -278,9 +287,20 @@ private:
 
     // Waveshaper-Kurve + gebackene Tabellen
     std::vector<WNode> nodes;
-    std::array<float, (size_t) kCurveTableSize> symTable {};
-    std::array<float, (size_t) kCurveTableSize> asymNegTable {};
-    std::array<float, (size_t) kCurveTableSize> asymPosTable {};
+
+    // H6: die gebackenen Tabellen liegen in drei Slots. Der Message-Thread backt
+    // in einen freien Slot und veroeffentlicht ihn per Index; der Audio-Thread
+    // haelt den Slot waehrend eines Blocks ueber `tablesInUse` fest, damit er
+    // nie beschrieben wird, solange er gelesen wird.
+    std::array<CurveTables, 3> tableSlots {};
+    std::atomic<int> publishedTable { 0 };
+    std::atomic<int> tablesInUse { -1 };
+
+    /** Audio-Thread: Slot fuer diesen Block festhalten. */
+    const CurveTables& acquireTables() noexcept;
+
+    /** Message-Thread: aktuell veroeffentlichte Tabellen (fuer shape()). */
+    const CurveTables& publishedTables() const noexcept;
 
     // Verzoegerungsleitung fuer den reinen Durchreich-Fall (DRIVE 0)
     juce::AudioBuffer<float> delayRing;

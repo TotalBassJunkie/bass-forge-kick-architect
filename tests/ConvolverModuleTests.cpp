@@ -5,6 +5,7 @@
 #include <juce_data_structures/juce_data_structures.h>
 
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -455,4 +456,106 @@ TEST_CASE ("Convolver: Zustand haelt IR-Pfad und Kurven", "[fx][convolver]")
     restored.setState (state);
 
     REQUIRE (restored.impulsePath() == "C:\\nicht\\vorhanden.wav");
+}
+
+TEST_CASE ("Convolver: IR entfernen -> Ausgabe==Eingang, Latenz konsistent", "[fx][convolver]")
+{
+    for (const float zeroLatency : { 1.0f, 0.0f })
+    {
+        INFO ("zeroLat = " << zeroLatency);
+
+        auto module = makeModule();
+
+        setNeutralParams (*module);
+        setParamById (*module, "zeroLat", zeroLatency);
+        module->prepare (kSampleRate, kBlockSize);
+        module->loadImpulseFromBuffer (makeDiracIr (512), kSampleRate);
+
+        juce::AudioBuffer<float> buffer (2, kBlockSize);
+        int globalIndex = 0;
+
+        const auto sampleAt = [] (int index) { return 0.25f * (float) std::sin (0.05 * (double) index); };
+
+        const auto fill = [&]
+        {
+            for (int ch = 0; ch < 2; ++ch)
+                for (int n = 0; n < kBlockSize; ++n)
+                    buffer.setSample (ch, n, sampleAt (globalIndex + n));
+        };
+
+        for (int block = 0; block < 40; ++block)
+        {
+            fill();
+            module->process (buffer);
+            globalIndex += kBlockSize;
+        }
+
+        REQUIRE (module->hasImpulseResponse());
+
+        // IR entfernen: Durchreichen, um genau die gemeldete Latenz verzoegert.
+        module->setImpulsePath ({});
+        REQUIRE_FALSE (module->hasImpulseResponse());
+
+        const int latency = module->latencySamples();
+        const int removedAt = globalIndex;
+
+        for (int block = 0; block < 40; ++block)
+        {
+            fill();
+            module->process (buffer);
+
+            for (int n = 0; n < kBlockSize; ++n)
+            {
+                const int sinceRemoval = globalIndex + n - removedAt;
+                const float expected = (sinceRemoval >= latency) ? sampleAt (removedAt + sinceRemoval - latency) : 0.0f;
+
+                REQUIRE_THAT (buffer.getSample (0, n), WithinAbs (expected, 1.0e-6f));
+                REQUIRE_THAT (buffer.getSample (1, n), WithinAbs (expected, 1.0e-6f));
+            }
+
+            globalIndex += kBlockSize;
+        }
+
+        if (zeroLatency > 0.5f)
+            REQUIRE (latency == 0);
+        else
+            REQUIRE (latency > 0);
+
+        // Neue IR danach wieder laden: das Modul arbeitet wieder.
+        module->loadImpulseFromBuffer (makeDiracIr (256), kSampleRate);
+        REQUIRE (module->hasImpulseResponse());
+    }
+}
+
+TEST_CASE ("Convolver: setParam(NaN/Inf) laesst den Wert unveraendert", "[fx][convolver]")
+{
+    auto module = makeModule();
+
+    module->setParam (0, 40.0f);
+    module->setParam (0, std::numeric_limits<float>::quiet_NaN());
+    REQUIRE_THAT (module->getParam (0), WithinAbs (40.0f, 1.0e-6f));
+
+    module->setParam (0, std::numeric_limits<float>::infinity());
+    REQUIRE_THAT (module->getParam (0), WithinAbs (40.0f, 1.0e-6f));
+
+    setNeutralParams (*module);
+    module->loadImpulseFromBuffer (makeDiracIr (256), kSampleRate);
+    module->prepare (kSampleRate, kBlockSize);
+
+    module->setParam (3, std::numeric_limits<float>::quiet_NaN());
+
+    juce::AudioBuffer<float> buffer (2, kBlockSize);
+
+    for (int block = 0; block < 20; ++block)
+    {
+        for (int ch = 0; ch < 2; ++ch)
+            for (int n = 0; n < kBlockSize; ++n)
+                buffer.setSample (ch, n, 0.25f * (float) std::sin (0.05 * (double) (block * kBlockSize + n)));
+
+        module->process (buffer);
+
+        for (int ch = 0; ch < 2; ++ch)
+            for (int n = 0; n < kBlockSize; ++n)
+                REQUIRE (std::isfinite (buffer.getSample (ch, n)));
+    }
 }

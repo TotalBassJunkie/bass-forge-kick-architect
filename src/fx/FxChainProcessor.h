@@ -111,6 +111,20 @@ public:
     int totalLatencySamples() const noexcept { return cachedLatency; }
 
     /**
+     * H4: Hat sich die gemeldete Latenz eines Moduls seit dem letzten
+     * `prepare()`/`refreshLatencies()` geaendert (z. B. Multiband LINEAR live)?
+     * Billig, allokiert nicht.
+     */
+    bool latenciesChanged() const noexcept;
+
+    /**
+     * H4: liest die Modullatenzen neu und baut die Latenzleitungen um.
+     * Allokiert; nur auf dem Message-Thread bei angehaltenem Audio
+     * (`ScopedAudioSuspend`). Danach `totalLatencySamples()` an den Host melden.
+     */
+    void refreshLatencies();
+
+    /**
      * Summe der Nachhallzeiten aller Module in Sekunden (B-150).
      * Die Kette ist seriell, die Tails addieren sich.
      */

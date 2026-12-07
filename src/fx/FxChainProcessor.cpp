@@ -296,6 +296,52 @@ void FxChainProcessor::applyPreparation()
     reset();
 }
 
+bool FxChainProcessor::latenciesChanged() const noexcept
+{
+    for (size_t i = 0; i < slotList.size() && i < moduleList.size(); ++i)
+    {
+        const auto* slot   = slotList[i].get();
+        const auto* module = moduleList[i].get();
+
+        if (slot == nullptr)
+            continue;
+
+        const int current = (module != nullptr) ? juce::jmax (0, module->latencySamples()) : 0;
+
+        if (current != slot->latency)
+            return true;
+    }
+
+    return false;
+}
+
+void FxChainProcessor::refreshLatencies()
+{
+    cachedLatency = 0;
+
+    int latencyBefore = 0;
+
+    for (size_t i = 0; i < slotList.size(); ++i)
+    {
+        auto* slot = slotList[i].get();
+
+        if (slot == nullptr)
+            continue;
+
+        const auto* module = (i < moduleList.size()) ? moduleList[i].get() : nullptr;
+
+        slot->latency  = (module != nullptr) ? juce::jmax (0, module->latencySamples()) : 0;
+        cachedLatency += slot->latency;
+
+        slot->sidechainLatency = latencyBefore;
+        slot->sidechainLine.prepare (kChannels, slot->sidechainLatency);
+
+        latencyBefore += slot->latency;
+
+        slot->latencyLine.prepare (kChannels, slot->latency);
+    }
+}
+
 void FxChainProcessor::reset()
 {
     for (auto& module : moduleList)

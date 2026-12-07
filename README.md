@@ -23,8 +23,9 @@ VST3-Instrument und als Standalone-Anwendung fuer Windows x64 (C++20, JUCE 8).
   BPM- und MASTER-Leiste, Statuszeile.
 * Engine: `SampleVoice` mit Trim, fuenf Fade-Kurven und Declick-Rampe;
   `KickRenderer` (Solo-Logik, Auto-Gain, Kick-Laenge); Pitch/Stretch wirken
-  (REPITCH per Resampling, KEEP PITCH ueber vorgerenderten Puffer mit
-  `isPitchAccurate()` als Fallback-Melder); eigene WSOLA-Engine,
+  (REPITCH per Resampling, KEEP PITCH ueber einen vorgerenderten Puffer, den
+  `KickAssembler` je Slot ueber den `PreRenderCache` erzeugt und der Voice
+  zuweist; `isPitchAccurate()` meldet nur den Rohquellen-Fallback); eigene WSOLA-Engine,
   `PitchShifter`, `PreRenderCache`.
 * FX-Rack: alle **zehn** Modultypen echt (`filt`, `eq`, `dist`, `trans`,
   `ott`, `reverb`, `dynEq`, `mseq`, `shaper`, `final`), freie Reihenfolge,

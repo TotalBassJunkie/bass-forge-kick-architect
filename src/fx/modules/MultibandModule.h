@@ -85,7 +85,7 @@ public:
 
     void process (juce::AudioBuffer<float>& buffer) override;
 
-    int latencySamples() const noexcept override { return reportedLatency; }
+    int latencySamples() const noexcept override { return reportedLatency.load (std::memory_order_relaxed); }
 
     juce::String displayName() const override { return "Multiband"; }
 
@@ -141,11 +141,13 @@ private:
         int taps = linearPhaseTaps;
     };
 
-    void   updateLinearPhaseCoefficients (double lowHz, double highHz);
+    void   updateLinearPhaseCoefficients (double lowHz, double highHz) noexcept;
+    void   clearCrossoverState() noexcept;
     void   updateMinimumPhaseCoefficients (double lowHz, double highHz, int stages) noexcept;
     void   resetSignalState() noexcept;
 
-    static std::vector<float> designLowPassFIR (int taps, double cutoffHz, double sampleRate);
+    /** H3: schreibt den Tiefpass in vorbelegten Speicher (keine Allokation). */
+    static void fillLowPassFIR (float* destination, int taps, double cutoffHz, double sampleRate) noexcept;
 
     double smoothingCoefficient (int numSamples, double timeMs) const noexcept;
 
@@ -163,15 +165,21 @@ private:
     CrossoverFilters      minPhase[maxChannels];
     LinearPhaseState      linearPhase;
 
+    // H3: werden nur vom Audio-Thread geschrieben/gelesen und in `prepare()`
+    // (angehaltenes Audio) einmalig dimensioniert; `process()` allokiert nie.
     std::vector<float> firLow;   ///< Tiefpass bei x1
     std::vector<float> firHigh;  ///< Tiefpass bei x2
 
     double appliedLowXOver  = -1.0;
     double appliedHighXOver = -1.0;
     int    appliedStages    = -1;
-    bool   linearMode       = false;
+    double appliedFirLow    = -1.0;
+    double appliedFirHigh   = -1.0;
+    bool   appliedLinear    = false;   ///< Modus, mit dem der Signalzustand arbeitet (Audio-Thread)
 
-    int reportedLatency = 0;
+    // H4: vom Message-Thread (`setParam`) gesetzt, vom Audio-Thread gelesen.
+    std::atomic<bool> linearMode { false };
+    std::atomic<int>  reportedLatency { 0 };
 
     // Geglaettete Arbeitswerte
     double lowXOver    = 120.0;

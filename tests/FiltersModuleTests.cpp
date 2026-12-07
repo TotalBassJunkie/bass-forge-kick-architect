@@ -255,3 +255,58 @@ TEST_CASE ("Filters: Polaritaet veraendert die Phaser-Summation", "[fx][filt]")
     // Die Polaritaet muss die Summe hoerbar veraendern (mind. 10 % Unterschied).
     REQUIRE (std::abs (withPlus - withMinus) / juce::jmax (withPlus, withMinus) > 0.10);
 }
+
+TEST_CASE ("Filters: CUTOFF-Sprung wird geglaettet (Rampen-Stetigkeit)", "[fx][filters]")
+{
+    FiltersModule module;
+    module.prepare (kSampleRate, 32);
+
+    module.setParam (FiltersModule::paramType, 0.0f);     // LP
+    module.setParam (FiltersModule::paramSlope, 3.0f);    // 24 dB
+    module.setParam (FiltersModule::paramCutoff, 200.0f);
+    module.setParam (FiltersModule::paramReso, 0.0f);
+    module.setParam (FiltersModule::paramDrive, 0.0f);
+    module.reset();
+
+    constexpr int block = 32;
+    juce::AudioBuffer<float> buffer (1, block);
+    double phase = 0.0;
+    const double increment = 2.0 * juce::MathConstants<double>::pi * 3000.0 / kSampleRate;
+
+    const auto runBlock = [&]
+    {
+        for (int n = 0; n < block; ++n)
+        {
+            buffer.setSample (0, n, 0.25f * (float) std::sin (phase));
+            phase += increment;
+        }
+
+        module.process (buffer);
+
+        double sum = 0.0;
+
+        for (int n = 0; n < block; ++n)
+            sum += (double) buffer.getSample (0, n) * buffer.getSample (0, n);
+
+        return std::sqrt (sum / block);
+    };
+
+    for (int i = 0; i < 100; ++i)
+        runBlock();
+
+    // Zielwert springt auf 10 kHz: der erste Block darf noch nicht voll durchlassen.
+    module.setParam (FiltersModule::paramCutoff, 10000.0f);
+    const auto first = runBlock();
+
+    double settled = 0.0;
+
+    for (int i = 0; i < 400; ++i)
+        settled = runBlock();
+
+    INFO ("erster Block " << first << ", eingeschwungen " << settled);
+    REQUIRE (settled > 0.15);
+    REQUIRE (first < 0.5 * settled);
+
+    // Und der Wert ist auch ueber getParam() atomar lesbar.
+    REQUIRE_THAT (module.getParam (FiltersModule::paramCutoff), WithinAbs (10000.0f, 1.0e-3f));
+}
