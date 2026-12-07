@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "core/KickState.h"
+#include "core/ParameterRegistry.h"
 #include "plugin/PluginProcessor.h"
 
 using namespace bfka;
@@ -397,4 +398,30 @@ TEST_CASE ("Prozessor M16: Content-Root steht nach dem Konstruktor, prepareToPla
     REQUIRE (proc.getContentRoot() == rootBefore);
 
     proc.removeListener (&listener);
+}
+
+TEST_CASE ("Prozessor: Parameter zeigen Text und Booleans sind diskret (M15)", "[plugin][m15]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor proc;
+    auto& apvts = proc.parameters();
+
+    // Volume: Anzeige in dB statt 0..1-Rohwert.
+    auto* vol = apvts.getParameter ("l0_vol");
+    REQUIRE (vol != nullptr);
+    REQUIRE (vol->getCurrentValueAsText().contains ("dB"));
+
+    // Mute: zwei Stufen, Text ON/OFF.
+    auto* mute = apvts.getParameter ("l0_mute");
+    REQUIRE (mute != nullptr);
+    REQUIRE (mute->getNumSteps() == 2);
+    mute->setValueNotifyingHost (1.0f);
+    REQUIRE (mute->getCurrentValueAsText() == "ON");
+    mute->setValueNotifyingHost (0.0f);
+    REQUIRE (mute->getCurrentValueAsText() == "OFF");
+
+    // Alle Registry-IDs sind weiterhin vorhanden (Reihenfolge/IDs unveraendert).
+    REQUIRE (apvts.getParameter ("fx7_p13") != nullptr);
+    REQUIRE (proc.getParameters().size() == ParameterRegistry::get().size());
 }

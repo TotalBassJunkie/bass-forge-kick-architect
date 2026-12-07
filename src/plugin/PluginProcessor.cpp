@@ -64,14 +64,89 @@ juce::AudioProcessorValueTreeState::ParameterLayout PluginProcessor::createLayou
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
     const auto& registry = ParameterRegistry::get();
 
+    // M15: Parameter in Gruppen je Slot / Globals / FX-Slot legen. Die Registry-
+    // Reihenfolge bleibt erhalten (Gruppen entstehen aus aufeinanderfolgenden
+    // Eintraegen), IDs und Automation bleiben unveraendert.
+    std::unique_ptr<juce::AudioProcessorParameterGroup> group;
+    juce::String groupKey;
+
+    const auto groupKeyFor = [] (const ParamDesc& d)
+    {
+        switch (d.domain)
+        {
+            case ParamDomain::slot:   return "slot" + juce::String (d.slot);
+            case ParamDomain::global: return juce::String ("global");
+            case ParamDomain::fx:     return "fx" + juce::String (d.slot);
+        }
+
+        return juce::String();
+    };
+
+    const auto groupTitleFor = [] (const ParamDesc& d)
+    {
+        switch (d.domain)
+        {
+            case ParamDomain::slot:   return "Slot " + juce::String (d.slot + 1);
+            case ParamDomain::global: return juce::String ("Global");
+            case ParamDomain::fx:     return "FX " + juce::String (d.slot + 1);
+        }
+
+        return juce::String();
+    };
+
     for (const auto& d : registry.all())
     {
-        layout.add (std::make_unique<juce::AudioParameterFloat> (
-            juce::ParameterID { d.id, 1 },
-            d.displayName,
-            juce::NormalisableRange<float> (0.0f, 1.0f),
-            d.normalisedDefault()));
+        const auto key = groupKeyFor (d);
+
+        if (key != groupKey)
+        {
+            if (group != nullptr)
+                layout.add (std::move (group));
+
+            group    = std::make_unique<juce::AudioProcessorParameterGroup> (key, groupTitleFor (d), " | ");
+            groupKey = key;
+        }
+
+        // Anzeige-Text ueber die Registry (dB, st, %, ON/OFF, ...). Die Registry
+        // ist ein Singleton und lebt laenger als der Parameter, daher Zeiger.
+        const auto* desc = &d;
+        const juce::ParameterID pid { d.id, 1 };
+
+        if (d.curve == ParamCurve::boolean)
+        {
+            // Mute/Solo sind diskret (zwei Stufen, ON/OFF). Die Speicherung bleibt
+            // der normierte Wert 0/1 wie bisher, IDs und Reihenfolge sind gleich.
+            const auto attributes = juce::AudioParameterBoolAttributes()
+                                        .withStringFromValueFunction ([desc] (bool value, int)
+                                        {
+                                            return desc->format (value ? 1.0f : 0.0f);
+                                        });
+
+            group->addChild (std::make_unique<juce::AudioParameterBool> (
+                pid,
+                d.displayName,
+                d.normalisedDefault() >= 0.5f,
+                attributes));
+        }
+        else
+        {
+            const auto attributes = juce::AudioParameterFloatAttributes()
+                                        .withStringFromValueFunction ([desc] (float value, int)
+                                        {
+                                            return desc->format (value);
+                                        });
+
+            group->addChild (std::make_unique<juce::AudioParameterFloat> (
+                pid,
+                d.displayName,
+                juce::NormalisableRange<float> (0.0f, 1.0f),
+                d.normalisedDefault(),
+                attributes));
+        }
     }
+
+    if (group != nullptr)
+        layout.add (std::move (group));
 
     return layout;
 }
