@@ -13,11 +13,24 @@
 #include "fx/modules/ConvolverModule.h"
 #include "fx/modules/MultibandModule.h"
 
+#if defined (_WIN32)
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #ifndef WIN32_LEAN_AND_MEAN
+  #define WIN32_LEAN_AND_MEAN
+ #endif
+ #include <windows.h>
+#else
+ #include <time.h>
+#endif
+
 using namespace bfka;
 
 // CPU-Profil je Modul (Ticket B-149).
 //
-// Gemessen wird die Wanduhrzeit fuer die Verarbeitung eines Blocks bei
+// Gemessen wird die CPU-Zeit des Test-Threads (nicht die Wanduhr, damit
+// Fremdlast auf dem Rechner die Messung nicht verfaelscht) fuer die Verarbeitung eines Blocks bei
 // 48 kHz/128 Samples, bezogen auf die Dauer des Blocks (= Anteil eines Kerns).
 // Die Budgets gelten je Konfiguration: im Debug sind sie rund doppelt bis
 // dreifach ueber dem Messwert, im Release bei 6 % je Modul (Ziel < 3 %, B-153).
@@ -29,13 +42,39 @@ namespace
     constexpr int    kBlockSize  = 128;
     constexpr int    kWarmupBlocks  = 5;
     constexpr int    kMeasureBlocks = 400;
+    constexpr std::size_t kRuns = 5;
+
+    /** CPU-Zeit des aufrufenden Threads in Sekunden. Verdraengung durch andere
+     *  Prozesse zaehlt nicht mit (Windows-Aufloesung ca. 15,6 ms; bei rund 1 s
+     *  Messdauer je Lauf liegt der Fehler unter 2 % eines Kerns). */
+    double threadCpuSeconds()
+    {
+#if defined (_WIN32)
+        FILETIME creation {}, exitTime {}, kernel {}, user {};
+        GetThreadTimes (GetCurrentThread(), &creation, &exitTime, &kernel, &user);
+
+        const auto toTicks = [] (const FILETIME& ft)
+        {
+            return ((unsigned long long) ft.dwHighDateTime << 32) | ft.dwLowDateTime;
+        };
+
+        return (double) (toTicks (kernel) + toTicks (user)) * 1.0e-7;
+#else
+        timespec ts {};
+        clock_gettime (CLOCK_THREAD_CPUTIME_ID, &ts);
+        return (double) ts.tv_sec + (double) ts.tv_nsec * 1.0e-9;
+#endif
+    }
 
 #if defined (NDEBUG)
     /** Budget der teuren Einzelkonfigurationen im Release (gemessen 5,0-5,6 %). */
     constexpr double kExpensiveBudget = 30.0;
 #else
-    /** Budget der teuren Einzelkonfigurationen im Debug. */
-    constexpr double kExpensiveBudget = 160.0;
+    /** Budget der teuren Einzelkonfigurationen im Debug (unoptimiert gemessen
+     *  90-135 %). Unter Volllast auf den SMT-Geschwisterkernen steigt der Wert
+     *  bis rund 200 %; das Budget liegt beim Dreifachen des Normalwerts. Die
+     *  enge Regressionspruefung leistet das Release-Budget. */
+    constexpr double kExpensiveBudget = 320.0;
 #endif
 
     FxModuleState makeModule (const juce::String& type)
@@ -65,13 +104,15 @@ namespace
         }
     }
 
-    /** Prozent eines Kerns fuer einen Block dieser Kette (Median aus 3 Laeufen). */
+    /** Prozent eines Kerns fuer einen Block dieser Kette (Minimum aus kRuns Laeufen).
+     *  Fremdlast auf dem Rechner verlaengert Laeufe nur, verkuerzt sie nie: das
+     *  Minimum ist robust gegen Last, eine echte Regression hebt es trotzdem an. */
     double measureCpuPercent (FxChainProcessor& processor,
                               std::unique_ptr<juce::AudioBuffer<float>>& sidechain,
                               bool useSidechain)
     {
         juce::AudioBuffer<float> buffer (2, kBlockSize);
-        std::array<double, 3> results {};
+        std::array<double, kRuns> results {};
 
         for (auto& result : results)
         {
@@ -81,7 +122,7 @@ namespace
                 processor.process (buffer, useSidechain ? sidechain.get() : nullptr);
             }
 
-            const auto start = std::chrono::steady_clock::now();
+            const auto start = threadCpuSeconds();
 
             for (int block = 0; block < kMeasureBlocks; ++block)
             {
@@ -89,14 +130,13 @@ namespace
                 processor.process (buffer, useSidechain ? sidechain.get() : nullptr);
             }
 
-            const auto elapsed = std::chrono::duration<double> (std::chrono::steady_clock::now() - start);
+            const auto elapsed = threadCpuSeconds() - start;
             const double audioSeconds = (double) (kMeasureBlocks * kBlockSize) / kSampleRate;
 
-            result = elapsed.count() / audioSeconds * 100.0;
+            result = elapsed / audioSeconds * 100.0;
         }
 
-        std::sort (results.begin(), results.end());
-        return results[1];
+        return *std::min_element (results.begin(), results.end());
     }
 } // namespace
 
@@ -173,7 +213,7 @@ TEST_CASE ("CPU: teure Konfigurationen bleiben messbar", "[cpu][fx]")
     const auto measureModule = [] (FxModule& module, double budget)
     {
         juce::AudioBuffer<float> buffer (2, kBlockSize);
-        std::array<double, 3> results {};
+        std::array<double, kRuns> results {};
 
         for (auto& result : results)
         {
@@ -183,7 +223,7 @@ TEST_CASE ("CPU: teure Konfigurationen bleiben messbar", "[cpu][fx]")
                 module.process (buffer);
             }
 
-            const auto start = std::chrono::steady_clock::now();
+            const auto start = threadCpuSeconds();
 
             for (int block = 0; block < kMeasureBlocks; ++block)
             {
@@ -191,15 +231,14 @@ TEST_CASE ("CPU: teure Konfigurationen bleiben messbar", "[cpu][fx]")
                 module.process (buffer);
             }
 
-            const auto elapsed = std::chrono::duration<double> (std::chrono::steady_clock::now() - start);
+            const auto elapsed = threadCpuSeconds() - start;
             const double audioSeconds = (double) (kMeasureBlocks * kBlockSize) / kSampleRate;
 
-            result = elapsed.count() / audioSeconds * 100.0;
+            result = elapsed / audioSeconds * 100.0;
         }
 
-        std::sort (results.begin(), results.end());
-
-        const auto percent = results[1];
+        // Minimum statt Median: robust gegen Fremdlast (siehe measureCpuPercent).
+        const auto percent = *std::min_element (results.begin(), results.end());
 
         INFO (juce::String (percent, 1) << " % eines Kerns");
         CHECK (percent < budget);
