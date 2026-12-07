@@ -117,6 +117,27 @@ public:
     bool isKeyTracked (int slot) const noexcept;
     void setKeyTracked (int slot, bool shouldTrack) noexcept;
 
+    /**
+     * KEY TRACK, Phase 1 (N2): erkannter Grundton des Samples im Slot,
+     * 0..11 (C=0), -1 = unbekannt. Wird beim Zuweisen eines Samples gesetzt und
+     * mit dem Zustand gespeichert; `clearSample()` setzt ihn auf -1 zurueck.
+     * `setSample()` laesst ihn bewusst unberuehrt (Preset-Laden liest ihn
+     * zusammen mit dem Sample ein).
+     */
+    int  getSampleRoot (int slot) const noexcept;
+    void setSampleRoot (int slot, int rootNote) noexcept;
+
+    /**
+     * KEY TRACK, Phase 1 (N2): Modus des KEY-Chips als Zahl (0 = AUTO,
+     * 1 = FIX, 2 = X; entspricht `KeyChipMode`) und fester Grundton (-1..11).
+     * Liegen hier statt im Prozessor, damit `KeyTracker::offsetSemitones()` eine
+     * reine Funktion des Zustands bleibt und Presets den Modus mitnehmen.
+     */
+    int  getKeyMode() const noexcept { return keyModeValue; }
+    void setKeyMode (int mode) noexcept { keyModeValue = juce::jlimit (0, 2, mode); }
+    int  getKeyFixedRoot() const noexcept { return keyFixedRootValue; }
+    void setKeyFixedRoot (int rootNote) noexcept { keyFixedRootValue = juce::jlimit (-1, 11, rootNote); }
+
     // --- Parameter (immer normalisiert 0..1) -------------------------------
     float getParam (const juce::String& id) const noexcept;
     void  setParam (const juce::String& id, float normalisedValue) noexcept;
@@ -175,6 +196,9 @@ private:
     std::array<Role, (size_t) kNumSlots>  roles;
     std::array<bool, (size_t) kNumSlots>  locked;
     std::array<bool, (size_t) kNumSlots>  keyTracked;
+    std::array<int, (size_t) kNumSlots>   sampleRoots;
+    int keyModeValue      = 0;    // KeyChipMode::autoDetect
+    int keyFixedRootValue = -1;
     std::vector<float> paramValues;
 
     FxChain       chain;

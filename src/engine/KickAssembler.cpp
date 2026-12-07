@@ -2,6 +2,7 @@
 
 #include "core/Log.h"
 #include "core/ParameterRegistry.h"
+#include "library/analysis/KeyDetector.h"
 
 #include <cmath>
 
@@ -370,6 +371,20 @@ double KickAssembler::slotLengthSeconds (int slot) const noexcept
 
     const auto rate = sourceRates[(size_t) slot] > 0.0 ? sourceRates[(size_t) slot] : 48000.0;
     return (double) buffer->getNumSamples() / rate;
+}
+
+int KickAssembler::detectSlotRoot (int slot) const
+{
+    if (! juce::isPositiveAndBelow (slot, KickState::kNumSlots))
+        return -1;
+
+    const auto& buffer = buffers[(size_t) slot];
+
+    if (buffer == nullptr || buffer->getNumSamples() <= 0)
+        return -1;
+
+    const auto result = KeyDetector::detect (*buffer, sourceRates[(size_t) slot]);
+    return result.found ? juce::jlimit (-1, 11, result.keyNote) : -1;
 }
 
 const KickAssembler::SampleEnvelope& KickAssembler::envelope (int slot) const noexcept

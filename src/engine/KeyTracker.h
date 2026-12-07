@@ -31,10 +31,37 @@ public:
     /** Transposition fuer einen Part mit `partRoot`, inkl. Oktav-Angleich. */
     static int transpositionForPart (int partRoot, int playedNote, Role role) noexcept;
 
-    /** Setzt `lN_pitch` aller KEY-TRACK-Parts passend zur gespielten Note. */
+    /**
+     * Grundton, von dem aus ein Slot transponiert wird (N2, Phase 1), je nach
+     * KEY-Chip-Modus des Zustands: X (off) -> -1; FIX mit festem Grundton ->
+     * dieser; sonst (AUTO, FIX ohne Grundton) der erkannte Sample-Grundton des
+     * Slots. -1 = unbekannt.
+     */
+    static int effectiveSlotRoot (const KickState& state, int slot) noexcept;
+
+    /**
+     * Transposition in Halbtoenen, die der Slot fuer die gespielte Note
+     * zusaetzlich zu seinem Pitch-Regler bekommt (N2, Phase 1). Frei von
+     * Nebenwirkungen: schreibt nichts in den Zustand. 0, wenn der Slot nicht
+     * KEY-TRACK-gefuehrt ist, kein Grundton bekannt ist oder `note` ungueltig
+     * (< 0) ist. Sonst `transpositionForPart()`: kuerzester Weg in [-6, +6],
+     * Oktav-Angleich ausser bei PUNCH/CLICK.
+     */
+    static double offsetSemitones (const KickState& state, int slot, int note) noexcept;
+
+    /** Wirksamer Pitch = Nutzer-Regler `lN_pitch` (Halbtoene) + `offsetSemitones()`. */
+    static double effectivePitchSemitones (const KickState& state, int slot, int note);
+
+    /**
+     * VERALTET (N2): ueberschreibt `lN_pitch` und nimmt C als Referenzgrundton;
+     * das zerstoert Nutzerwerte und Presets. Nur noch fuer die bestehenden Tests
+     * erhalten - neuer Code nutzt `offsetSemitones()` /
+     * `effectivePitchSemitones()` (additiv, Regler bleibt unberuehrt).
+     * Setzt `lN_pitch` aller KEY-TRACK-Parts passend zur gespielten Note.
+     */
     static int applyToState (KickState& state, int playedNote);
 
-    /** Wie oben, aber nur fuer Slots mit `isKeyTracked() == true`. */
+    /** VERALTET (siehe oben). Nur fuer Slots mit `isKeyTracked() == true`. */
     static int applyToState (KickState& state, int playedNote, bool onlyTracked);
 };
 

@@ -11,6 +11,7 @@
 #include "core/KickState.h"
 #include "core/PresetIO.h"
 #include "engine/KickAssembler.h"
+#include "engine/KeyState.h"
 #include "engine/KickRenderer.h"
 #include "engine/MidiModes.h"
 #include "fx/FxChainProcessor.h"
@@ -269,6 +270,24 @@ public:
     void setSlotRole (int slot, Role role);
     void setSlotLocked (int slot, bool shouldBeLocked);
     void setSlotKeyTracked (int slot, bool shouldTrack);
+
+    // --- KEY TRACK, Phase 1 (N2): Tonart-Zustand fuer den KEY-Chip ---------
+    /**
+     * Momentaufnahme des KEY-Chips fuer die Oberflaeche (Message-Thread).
+     * Modus und fester Grundton stehen im `KickState` (werden mit dem Preset
+     * gespeichert); der erkannte Grundton ist der des wichtigsten Slots nach
+     * P-Flag (Crunch vor Rumble vor Rest), bevorzugt unter den KEY-TRACK-Slots,
+     * dessen Sample-Grundton bekannt ist, sonst -1. `effectiveRoot()` und
+     * `chipText()` des Ergebnisses sind direkt fuer den Chip nutzbar.
+     * Der Holder ist ein Wertobjekt: Aenderungen darin wirken nicht zurueck,
+     * dafuer gibt es `setKeyMode()` / `setKeyFixedRoot()`.
+     */
+    KeyStateHolder getKeyState() const;
+    void setKeyMode (KeyChipMode mode);
+    void setKeyFixedRoot (int rootNote);
+
+    /** Erkannter Grundton des Samples in `slot` (0..11, -1 = unbekannt). */
+    int getSlotRoot (int slot) const;
 
     /** Laenge des aktuellen Kicks in Sekunden (Anzeige im Visualiser). */
     double getKickLengthSeconds() const noexcept { return renderer.kickLengthSeconds(); }

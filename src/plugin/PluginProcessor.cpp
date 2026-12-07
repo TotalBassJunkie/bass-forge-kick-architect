@@ -567,6 +567,7 @@ bool PluginProcessor::setSlotSample (int slot, const juce::File& file, juce::Str
 
     auto state = captureState();
     state.setSample (slot, ref);
+    state.setSampleRoot (slot, -1);   // der alte Grundton gehoert zum alten Sample
     extraState = state.toValueTree();
 
     juce::StringArray warnings;
@@ -579,6 +580,13 @@ bool PluginProcessor::setSlotSample (int slot, const juce::File& file, juce::Str
         log::w ("setSlotSample(" + juce::String (slot) + "): " + error);
         return false;
     }
+
+    // N2 (KEY TRACK, Phase 1): Grundton des neuen Samples erkennen und im
+    // Zustand ablegen. Die Erkennung wertet nur die ersten 0,5 s aus (Goertzel
+    // auf dezimiertem Block) und laeuft hier auf dem Message-Thread. -1 heisst
+    // "nichts belastbar erkannt".
+    state.setSampleRoot (slot, assembler.detectSlotRoot (slot));
+    extraState = state.toValueTree();
 
     log::i ("Slot " + juce::String (slot) + " geladen: " + ref.fileName);
     return true;
@@ -680,6 +688,59 @@ void PluginProcessor::setSlotKeyTracked (int slot, bool shouldTrack)
     auto state = captureState();
     state.setKeyTracked (slot, shouldTrack);
     extraState = state.toValueTree();
+}
+
+KeyStateHolder PluginProcessor::getKeyState() const
+{
+    const auto state = captureState();
+
+    KeyStateHolder holder;
+    holder.setMode ((KeyChipMode) state.getKeyMode());
+    holder.setFixedRoot (state.getKeyFixedRoot());
+
+    // Erkannter Grundton: wichtigster Slot nach P-Flag, KEY-TRACK-Slots zuerst.
+    const auto order = KeyStateHolder::slotsByPriority (state);
+    int detected = -1;
+
+    for (const bool trackedOnly : { true, false })
+    {
+        for (const int slot : order)
+        {
+            if (trackedOnly && ! state.isKeyTracked (slot))
+                continue;
+
+            if (state.getSample (slot).has_value() && state.getSampleRoot (slot) >= 0)
+            {
+                detected = state.getSampleRoot (slot);
+                break;
+            }
+        }
+
+        if (detected >= 0)
+            break;
+    }
+
+    holder.setDetectedRoot (detected);
+    return holder;
+}
+
+void PluginProcessor::setKeyMode (KeyChipMode mode)
+{
+    auto state = captureState();
+    state.setKeyMode ((int) mode);
+    extraState = state.toValueTree();
+}
+
+void PluginProcessor::setKeyFixedRoot (int rootNote)
+{
+    auto state = captureState();
+    state.setKeyFixedRoot (rootNote);
+    extraState = state.toValueTree();
+}
+
+int PluginProcessor::getSlotRoot (int slot) const
+{
+    return captureState().getSampleRoot (slot);
 }
 
 int PluginProcessor::getNumFilledSlots() const

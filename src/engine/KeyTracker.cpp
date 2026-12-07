@@ -1,5 +1,7 @@
 #include "engine/KeyTracker.h"
 
+#include "core/ParameterRegistry.h"
+
 // B-120: KEY TRACK - Noten zu Transposition, Oktav-Angleich der Parts.
 
 namespace bfka
@@ -60,6 +62,43 @@ int KeyTracker::transpositionForPart (int partRoot, int playedNote, Role role) n
     }
 
     return juce::jlimit (-24, 24, value);
+}
+
+int KeyTracker::effectiveSlotRoot (const KickState& state, int slot) noexcept
+{
+    // Moduswerte wie `KeyChipMode`: 0 = AUTO, 1 = FIX, 2 = X.
+    const int mode = state.getKeyMode();
+
+    if (mode == 2)
+        return -1;
+
+    if (mode == 1 && state.getKeyFixedRoot() >= 0)
+        return state.getKeyFixedRoot();
+
+    return state.getSampleRoot (slot);
+}
+
+double KeyTracker::offsetSemitones (const KickState& state, int slot, int note) noexcept
+{
+    if (! state.isKeyTracked (slot) || note < 0)
+        return 0.0;
+
+    const int root = effectiveSlotRoot (state, slot);
+
+    if (root < 0)
+        return 0.0;
+
+    return (double) transpositionForPart (root, note, state.getRole (slot));
+}
+
+double KeyTracker::effectivePitchSemitones (const KickState& state, int slot, int note)
+{
+    double user = 0.0;
+
+    if (const auto* desc = ParameterRegistry::get().find ("l" + juce::String (slot) + "_pitch"))
+        user = (double) desc->toEngineering (state.getParam (desc->id));
+
+    return user + offsetSemitones (state, slot, note);
 }
 
 int KeyTracker::applyToState (KickState& state, int playedNote, bool onlyTracked)

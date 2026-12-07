@@ -106,6 +106,7 @@ KickState::KickState()
     roles.fill (Role::none);
     locked.fill (false);
     keyTracked.fill (false);
+    sampleRoots.fill (-1);
 }
 
 const std::optional<SampleRef>& KickState::getSample (int slot) const noexcept
@@ -132,6 +133,18 @@ void KickState::setSample (int slot, std::optional<SampleRef> sample)
 void KickState::clearSample (int slot)
 {
     setSample (slot, std::nullopt);
+    setSampleRoot (slot, -1);   // ohne Sample kein Grundton
+}
+
+int KickState::getSampleRoot (int slot) const noexcept
+{
+    return juce::isPositiveAndBelow (slot, kNumSlots) ? sampleRoots[(size_t) slot] : -1;
+}
+
+void KickState::setSampleRoot (int slot, int rootNote) noexcept
+{
+    if (juce::isPositiveAndBelow (slot, kNumSlots))
+        sampleRoots[(size_t) slot] = juce::jlimit (-1, 11, rootNote);
 }
 
 Role KickState::getRole (int slot) const noexcept
@@ -263,6 +276,8 @@ juce::ValueTree KickState::toValueTree() const
     root.setProperty ("bpm", bpmValue, nullptr);
     root.setProperty (kStretchMode, (int) stretch, nullptr);
     root.setProperty (kBpmMode, (int) bpm, nullptr);
+    root.setProperty ("keyMode", keyModeValue, nullptr);
+    root.setProperty ("keyFixedRoot", keyFixedRootValue, nullptr);
 
     // H20: die Align-Konfiguration gehoert in jedes Preset; die Migration hat
     // alignPhase/alignStretchCrunch schon immer geschrieben, gelesen wurde
@@ -281,6 +296,7 @@ juce::ValueTree KickState::toValueTree() const
         s.setProperty ("role", (int) roles[(size_t) slot], nullptr);
         s.setProperty ("locked", locked[(size_t) slot], nullptr);
         s.setProperty ("keyTracked", keyTracked[(size_t) slot], nullptr);
+        s.setProperty ("sampleRoot", sampleRoots[(size_t) slot], nullptr);
 
         if (const auto& sample = samples[(size_t) slot]; sample.has_value())
         {
@@ -329,6 +345,8 @@ std::optional<KickState> KickState::fromValueTree (const juce::ValueTree& tree, 
     state.bpmValue   = (double) migrated.getProperty ("bpm", 150.0);
     state.stretch    = (StretchMode) (int) migrated.getProperty (kStretchMode, 0);
     state.bpm        = (BpmMode)     (int) migrated.getProperty (kBpmMode, 0);
+    state.setKeyMode      ((int) migrated.getProperty ("keyMode", 0));
+    state.setKeyFixedRoot ((int) migrated.getProperty ("keyFixedRoot", -1));
 
     // H20: Align-Einstellungen mit den Werkswerten aus KickState.h lesen.
     state.alignSettings.enabled = (bool) migrated.getProperty (kAlignEnabled, true);
@@ -349,6 +367,7 @@ std::optional<KickState> KickState::fromValueTree (const juce::ValueTree& tree, 
         state.roles[(size_t) slot]      = (Role) (int) s.getProperty ("role", 0);
         state.locked[(size_t) slot]     = (bool) s.getProperty ("locked", false);
         state.keyTracked[(size_t) slot] = (bool) s.getProperty ("keyTracked", false);
+        state.sampleRoots[(size_t) slot] = juce::jlimit (-1, 11, (int) s.getProperty ("sampleRoot", -1));
 
         const auto relPath = s.getProperty ("relPath", "").toString();
         const auto absPath = s.getProperty ("absPath", "").toString();

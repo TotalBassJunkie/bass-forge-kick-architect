@@ -101,6 +101,14 @@ public:
     /** Wellenform eines Slots; `valid == false`, solange nichts geladen ist. */
     const SampleEnvelope& envelope (int slot) const noexcept;
 
+    /**
+     * Grundton (0..11, C=0) des geladenen Samples per `KeyDetector` (N2, KEY
+     * TRACK Phase 1); -1, wenn der Slot leer ist oder nichts belastbar erkannt
+     * wurde. Rechnet nur die ersten 0,5 s (Goertzel auf dezimiertem Block):
+     * Message-Thread, nie im Audio-Thread.
+     */
+    int detectSlotRoot (int slot) const;
+
     /** Laenge des geladenen Samples in Sekunden (0, wenn leer). */
     double slotLengthSeconds (int slot) const noexcept;
 

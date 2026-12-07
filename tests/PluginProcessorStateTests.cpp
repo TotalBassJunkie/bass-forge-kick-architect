@@ -4,6 +4,7 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_events/juce_events.h>
 
+#include <cmath>
 #include <memory>
 #include <utility>
 
@@ -78,6 +79,40 @@ namespace
 
         for (int i = 0; i < numSamples; ++i)
             buffer.setSample (0, i, value);
+
+        std::unique_ptr<juce::FileOutputStream> stream (file.createOutputStream());
+        REQUIRE (stream != nullptr);
+
+        juce::WavAudioFormat format;
+        std::unique_ptr<juce::AudioFormatWriter> writer (
+            format.createWriterFor (stream.get(), rate, 1, 16, {}, 0));
+        REQUIRE (writer != nullptr);
+        stream.release();
+
+        REQUIRE (writer->writeFromAudioSampleBuffer (buffer, 0, numSamples));
+        writer.reset();
+
+        return file;
+    }
+
+    /** Schreibt einen Sinus (0,5 s, Amplitude 0,5) und liefert den Pfad. */
+    juce::File writeSineSample (const juce::String& name, double frequency)
+    {
+        const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                             .getChildFile ("bfka-processor-state-tests");
+        dir.createDirectory();
+
+        const auto file = dir.getChildFile (name);
+        file.deleteFile();
+
+        constexpr double rate = 48000.0;
+        const auto numSamples = (int) (0.5 * rate);
+
+        juce::AudioBuffer<float> buffer (1, numSamples);
+
+        for (int i = 0; i < numSamples; ++i)
+            buffer.setSample (0, i, (float) (0.5 * std::sin (2.0 * juce::MathConstants<double>::pi
+                                                              * frequency * (double) i / rate)));
 
         std::unique_ptr<juce::FileOutputStream> stream (file.createOutputStream());
         REQUIRE (stream != nullptr);
@@ -184,6 +219,92 @@ TEST_CASE ("Prozessor: Zustand mit Slots und FX ueberlebt Speichern/Laden", "[st
     // Und der geladene Prozessor baut die Kette auch wirklich.
     target.prepareToPlay (48000.0, 128);
     REQUIRE (target.getEngineModuleCount() == 2);
+}
+
+TEST_CASE ("Prozessor: Sample-Grundton wird beim Laden erkannt und ueberlebt Speichern/Laden",
+           "[state][plugin][keytrack]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor source;
+    source.prepareToPlay (48000.0, 128);
+
+    // Vor dem Laden: unbekannt.
+    REQUIRE (source.getSlotRoot (1) == -1);
+
+    juce::String error;
+    REQUIRE (source.setSlotSample (1, writeSineSample ("key-a440.wav", 440.0), error));
+    REQUIRE (source.getSlotRoot (1) == 9);   // A
+
+    // Stilles Sample: nichts belastbar erkannt -> -1.
+    REQUIRE (source.setSlotSample (2, writeConstantSample ("key-silence.wav", 0.0f), error));
+    REQUIRE (source.getSlotRoot (2) == -1);
+
+    // Zustand speichern und in einem frischen Prozessor wieder laden.
+    juce::MemoryBlock block;
+    source.getStateInformation (block);
+    REQUIRE (block.getSize() > 0);
+
+    PluginProcessor target;
+    target.setStateInformation (block.getData(), (int) block.getSize());
+
+    const auto restored = target.captureState();
+    REQUIRE (restored.getSampleRoot (1) == 9);
+    REQUIRE (restored.getSampleRoot (2) == -1);
+
+    // Neues Sample ersetzt den Grundton; Leeren setzt ihn zurueck.
+    REQUIRE (source.setSlotSample (1, writeSineSample ("key-g392.wav", 392.0), error));
+    REQUIRE (source.getSlotRoot (1) == 7);   // G
+    source.clearSlotSample (1);
+    REQUIRE (source.getSlotRoot (1) == -1);
+}
+
+TEST_CASE ("Prozessor: KEY-Chip-Zustand kommt aus dem Kick-Zustand", "[state][plugin][keytrack]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 128);
+
+    // Leerer Kick: AUTO ohne erkannten Grundton.
+    {
+        const auto key = proc.getKeyState();
+        REQUIRE (key.mode() == KeyChipMode::autoDetect);
+        REQUIRE (key.detectedRoot() == -1);
+        REQUIRE (key.effectiveRoot() == -1);
+        REQUIRE (key.chipText() == "AUTO");
+    }
+
+    juce::String error;
+    REQUIRE (proc.setSlotSample (1, writeSineSample ("key-chip-a.wav", 440.0), error));
+    proc.setSlotKeyTracked (1, true);
+
+    {
+        const auto key = proc.getKeyState();
+        REQUIRE (key.detectedRoot() == 9);
+        REQUIRE (key.effectiveRoot() == 9);
+        REQUIRE (key.chipText() == "A");
+    }
+
+    proc.setKeyMode (KeyChipMode::fixed);
+    proc.setKeyFixedRoot (7);
+
+    {
+        const auto key = proc.getKeyState();
+        REQUIRE (key.mode() == KeyChipMode::fixed);
+        REQUIRE (key.effectiveRoot() == 7);
+        REQUIRE (key.chipText() == "FIX G");
+    }
+
+    // Modus und fester Grundton gehen mit dem Zustand durch Speichern/Laden.
+    juce::MemoryBlock block;
+    proc.getStateInformation (block);
+
+    PluginProcessor other;
+    other.setStateInformation (block.getData(), (int) block.getSize());
+    REQUIRE (other.getKeyState().mode() == KeyChipMode::fixed);
+    REQUIRE (other.getKeyState().fixedRoot() == 7);
+    REQUIRE (other.getKeyState().detectedRoot() == 9);
 }
 
 TEST_CASE ("Prozessor: prepareToPlay baut die Kette und meldet die Latenz", "[state][plugin]")
