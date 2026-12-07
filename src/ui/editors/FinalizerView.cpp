@@ -34,6 +34,9 @@ FinalizerView::FinalizerView (PluginProcessor& processor, int slotIndex)
     : ModuleStructureView (processor, slotIndex)
 {
     // Reine Anzeige: keine Kindkomponenten, keine Maus-Interaktion.
+    // N37: nur als benannte Gruppe fuer Screenreader (Werte stehen in den Knobs).
+    ui::setAccessibleInfo (*this, "Finalizer display",
+                           "Read-only display of the sub shelf, mono bass and limiter state");
 }
 
 juce::Rectangle<int> FinalizerView::bodyArea (juce::Rectangle<int> contentArea) const

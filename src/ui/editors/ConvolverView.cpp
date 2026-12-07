@@ -27,6 +27,10 @@ namespace
 ConvolverView::ConvolverView (PluginProcessor& processor, int slotIndex)
     : ModuleStructureView (processor, slotIndex)
 {
+    // N37: Kurven sind keine Skalarparameter; Gruppe mit Titel, IR-Knopf hat Text.
+    ui::setAccessibleInfo (*this, "Convolver editor",
+                           "Impulse response selection with EQ and decay curves; curves are edited with the mouse");
+
     eqCurve.fill (0.0f);
     decayCurve.fill (1.0f);
 

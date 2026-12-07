@@ -44,6 +44,11 @@ KickShaperView::KickShaperView (PluginProcessor& processor, int slotIndex)
     : ModuleStructureView (processor, slotIndex)
 {
     readPointsFromModule();
+
+    // N37: Die Huellkurve hat dynamisch viele Knoten (kein Skalarparameter);
+    // sie bleibt eine benannte Gruppe, Bearbeitung nur mit der Maus.
+    ui::setAccessibleInfo (*this, "Kick shaper envelope editor",
+                           "Envelope curve with draggable points; edited with the mouse");
 }
 
 // ---------------------------------------------------------------------------

@@ -2,6 +2,7 @@
 
 #include "ui/overlays/SettingsOverlay.h"
 
+#include "ui/Accessibility.h"
 #include "ui/UiTheme.h"
 
 #include <utility>
@@ -18,6 +19,15 @@ SettingsOverlay::SettingsOverlay (Prefs& prefsToUse)
         activeSection = names[0];
 
     setWantsKeyboardFocus (true);
+
+    // N37: Gruppe fuer Screenreader (Esc schliesst).
+    ui::setAccessibleInfo (*this, "Settings", "Application settings grouped by section");
+    setFocusContainerType (FocusContainerType::keyboardFocusContainer);
+}
+
+std::unique_ptr<juce::AccessibilityHandler> SettingsOverlay::createAccessibilityHandler()
+{
+    return ui::makeGroupHandler (*this);
 }
 
 void SettingsOverlay::setRows (std::vector<SettingsRow> newRows)

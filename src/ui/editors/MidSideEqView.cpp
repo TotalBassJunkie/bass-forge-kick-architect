@@ -149,6 +149,11 @@ namespace
 MidSideEqView::MidSideEqView (PluginProcessor& processor, int slotIndex)
     : ModuleStructureView (processor, slotIndex)
 {
+    // N37: Gruppe + Titel fuer die Steuerelemente ohne eigenen Text.
+    ui::setAccessibleInfo (*this, "Mid/Side EQ editor",
+                           "Band nodes for the mid and side channel; edited with the mouse");
+    widthSlider.setTitle ("Stereo width");
+
     widthSlider.setSliderStyle (juce::Slider::LinearHorizontal);
     widthSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 40, kControlHeight - 4);
     widthSlider.setRange (0.0, 200.0, 0.5);

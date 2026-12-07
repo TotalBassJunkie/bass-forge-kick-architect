@@ -1,5 +1,7 @@
 #include "ui/overlays/DialogHost.h"
 
+#include "ui/Accessibility.h"
+
 namespace bfka
 {
 
@@ -12,16 +14,27 @@ OverlayHost::OverlayHost()
     setWantsKeyboardFocus (true);
     setVisible (false);
 
+    // N37: Titel, Gruppe, Tastatur-Container (Tab bleibt im Overlay, s. cycleFocus).
+    ui::setAccessibleInfo (*this, "Dialog", "Overlay; Escape closes it");
+    setFocusContainerType (FocusContainerType::keyboardFocusContainer);
+
     // Schliessen-Knopf fuer JEDES Overlay (B-105). Er gehoert dem Host, nicht
     // den einzelnen Overlays: so kann kein Overlay vergessen werden.
     closeButton_.setComponentID ("overlay-close");
     closeButton_.setTooltip ("Overlay schliessen (Esc)");
+    closeButton_.setTitle ("Close dialog");
+    closeButton_.setDescription ("Closes the topmost overlay (Escape)");
     closeButton_.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff3a3a3a));
     closeButton_.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffe0663a));
     closeButton_.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
     closeButton_.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
     closeButton_.onClick = [this] { pop(); };
     addChildComponent (closeButton_);
+}
+
+std::unique_ptr<juce::AccessibilityHandler> OverlayHost::createAccessibilityHandler()
+{
+    return ui::makeGroupHandler (*this);
 }
 
 OverlayHost::~OverlayHost()

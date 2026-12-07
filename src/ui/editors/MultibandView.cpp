@@ -28,6 +28,23 @@ MultibandView::MultibandView (PluginProcessor& processor, int slotIndex)
     highXOverHz = getParamValue ("x2");
 
     setMouseCursor (juce::MouseCursor::NormalCursor);
+
+    // N37: Screenreader/Tastatur. Die zwei Crossover-Linien sind Slider-Griffe.
+    ui::setAccessibleInfo (*this, "Multiband crossover editor",
+                           "Crossover frequencies x1 and x2 between the low, mid and high band");
+
+    addParamAccessor ("Crossover x1 (low/mid)", "x1", "Hz", true,
+                      [this] (double hz)
+                      {
+                          return juce::jlimit ((double) kLowMinHz,
+                                               juce::jmin ((double) kLowMaxHz, highXOverHz * 0.95), hz);
+                      });
+    addParamAccessor ("Crossover x2 (mid/high)", "x2", "Hz", true,
+                      [this] (double hz)
+                      {
+                          return juce::jlimit (juce::jmax ((double) kHighMinHz, lowXOverHz * 1.05),
+                                               (double) kHighMaxHz, hz);
+                      });
 }
 
 juce::Rectangle<int> MultibandView::graphArea (juce::Rectangle<int> contentArea) const

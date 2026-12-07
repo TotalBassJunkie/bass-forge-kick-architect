@@ -54,6 +54,7 @@ target_sources(BFKA_Tests PRIVATE
     UndoHistoryTests.cpp
     ChaosEngineTests.cpp
     DialogHostTests.cpp
+    AccessibilityTests.cpp
     OnsetDetectorTests.cpp
     AnalysisCacheTests.cpp
     ExportIOTests.cpp

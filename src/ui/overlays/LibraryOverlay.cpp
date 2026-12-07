@@ -2,6 +2,7 @@
 #include "ui/overlays/LibraryOverlay.h"
 
 #include "ui/Icons.h"
+#include "ui/Accessibility.h"
 #include "ui/UiTheme.h"
 
 #include <cmath>
@@ -66,6 +67,13 @@ public:
         owner.paintRow (rowNumber, g, width, height, rowIsSelected);
     }
 
+    juce::String getNameForRow (int row) override
+    {
+        return juce::isPositiveAndBelow (row, (int) owner.visible.size())
+                   ? owner.visible[(size_t) row].name
+                   : juce::String();
+    }
+
     void listBoxItemClicked (int row, const juce::MouseEvent&) override
     {
         if (juce::isPositiveAndBelow (row, (int) owner.visible.size()))
@@ -90,6 +98,11 @@ private:
 
 LibraryOverlay::LibraryOverlay()
 {
+    // N37: Gruppe fuer Screenreader. Enter aktiviert den gewaehlten Eintrag, Esc schliesst.
+    ui::setAccessibleInfo (*this, "Library", "Presets, sounds, FX chains and own sounds; Enter loads the selected entry");
+    setFocusContainerType (FocusContainerType::keyboardFocusContainer);
+    setWantsKeyboardFocus (true);
+
     static const char* const tabNames[4] = { "PRESETS", "SOUNDS", "FX CHAINS", "MY SOUNDS" };
 
     for (int i = 0; i < 4; ++i)
@@ -114,6 +127,7 @@ LibraryOverlay::LibraryOverlay()
         addAndMakeVisible (b);
     }
 
+    searchBox.setTitle ("Search library");
     searchBox.setMultiLine (false);
     searchBox.setReturnKeyStartsNewLine (false);
     searchBox.setColour (juce::TextEditor::backgroundColourId, ui::theme::panelDeep);
@@ -129,6 +143,7 @@ LibraryOverlay::LibraryOverlay()
     addAndMakeVisible (searchBox);
 
     listModel = std::make_unique<ListModel> (*this);
+    list.setTitle ("Library entries");
     list.setModel (listModel.get());
     list.setRowHeight (kRowHeight);
     list.setColour (juce::ListBox::backgroundColourId, ui::theme::panelDeep);
@@ -473,6 +488,11 @@ void LibraryOverlay::activateItem (int visibleIndex)
         const auto payload = visible[(size_t) visibleIndex].payload;
         onItemActivated (payload);
     }
+}
+
+std::unique_ptr<juce::AccessibilityHandler> LibraryOverlay::createAccessibilityHandler()
+{
+    return ui::makeGroupHandler (*this);
 }
 
 bool LibraryOverlay::keyPressed (const juce::KeyPress& key)

@@ -3,6 +3,7 @@
 
 #include "ui/overlays/AddPartOverlay.h"
 
+#include "ui/Accessibility.h"
 #include "ui/UiTheme.h"
 
 namespace bfka
@@ -34,6 +35,15 @@ namespace
 AddPartOverlay::AddPartOverlay()
 {
     setWantsKeyboardFocus (true);
+
+    // N37: Gruppe fuer Screenreader; Gruppen-/Eintrags-Knoepfe tragen ihren Text als Titel.
+    ui::setAccessibleInfo (*this, "Add part", "Choose a part group, then a part to add to the chain");
+    setFocusContainerType (FocusContainerType::keyboardFocusContainer);
+}
+
+std::unique_ptr<juce::AccessibilityHandler> AddPartOverlay::createAccessibilityHandler()
+{
+    return ui::makeGroupHandler (*this);
 }
 
 AddPartOverlay::~AddPartOverlay() = default;
@@ -299,6 +309,12 @@ AddStyleOverlay::AddStyleOverlay()
 {
     setWantsKeyboardFocus (true);
 
+    // N37: Gruppe + Titel fuer Eingabefelder ohne eigenen Text. Enter legt an, Esc schliesst.
+    ui::setAccessibleInfo (*this, "Add style", "Name, base style and accent colour of the new style");
+    setFocusContainerType (FocusContainerType::keyboardFocusContainer);
+    nameEditor.setTitle ("Style name");
+    baseBox.setTitle ("Base style");
+
     nameEditor.setMultiLine (false);
     nameEditor.setReturnKeyStartsNewLine (false);
     nameEditor.setColour (juce::TextEditor::backgroundColourId, ui::theme::panelDeep);
@@ -323,6 +339,11 @@ AddStyleOverlay::AddStyleOverlay()
 }
 
 AddStyleOverlay::~AddStyleOverlay() = default;
+
+std::unique_ptr<juce::AccessibilityHandler> AddStyleOverlay::createAccessibilityHandler()
+{
+    return ui::makeGroupHandler (*this);
+}
 
 void AddStyleOverlay::setBaseStyles (juce::StringArray baseStyleIds)
 {

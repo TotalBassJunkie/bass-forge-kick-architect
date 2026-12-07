@@ -21,6 +21,23 @@ DynamicEqView::DynamicEqView (PluginProcessor& processor, int slotIndex)
     : ModuleStructureView (processor, slotIndex)
 {
     refresh();
+
+    // N37: Screenreader/Tastatur. HP/LP-Kanten und je Band Frequenz und Gain
+    // sind Slider-Griffe (der Plot selbst ist nur mit der Maus bedienbar).
+    ui::setAccessibleInfo (*this, "Dynamic EQ editor",
+                           "Four dynamic EQ bands with high-pass and low-pass edges");
+
+    addParamAccessor ("High-pass frequency", "hpFreq", "Hz", true,
+                      [this] (double hz) { return juce::jlimit (10.0, juce::jmax (11.0, lowPassHz * 0.95), hz); });
+    addParamAccessor ("Low-pass frequency", "lpFreq", "Hz", true,
+                      [this] (double hz) { return juce::jlimit (juce::jmin (19999.0, highPassHz * 1.05), 20000.0, hz); });
+
+    for (int band = 0; band < numBands; ++band)
+    {
+        const auto name = "Band " + juce::String (band + 1);
+        addParamAccessor (name + " frequency", paramId (band, "freq"), "Hz", true);
+        addParamAccessor (name + " gain", paramId (band, "gain"), "dB", false);
+    }
 }
 
 juce::String DynamicEqView::paramId (int band, const char* suffix)

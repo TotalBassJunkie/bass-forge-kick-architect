@@ -66,6 +66,10 @@ public:
      */
     juce::Button* closeButton() noexcept { return &closeButton_; }
 
+protected:
+    // N37: Host als benannte Gruppe fuer Screenreader.
+    std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override;
+
 private:
     void globalFocusChanged (juce::Component* focusedComponent) override;
     void startFocusTrap();

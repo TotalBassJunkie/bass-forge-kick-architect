@@ -23,6 +23,10 @@ ModuleStructureView::ModuleStructureView (PluginProcessor& processor, int slotIn
       moduleSlot (slotIndex)
 {
     setOpaque (false);
+
+    // N37: jede Ansicht ist fuer Screenreader eine benannte Gruppe.
+    setFocusContainerType (FocusContainerType::focusContainer);
+    setTitle ("Module editor");
 }
 
 ModuleStructureView::~ModuleStructureView()
@@ -31,6 +35,55 @@ ModuleStructureView::~ModuleStructureView()
     // Struktur nicht im Modul verloren gehen.
     flushStructureWriteBack();
     endUndoGesture();
+}
+
+std::unique_ptr<juce::AccessibilityHandler> ModuleStructureView::createAccessibilityHandler()
+{
+    return ui::makeGroupHandler (*this);
+}
+
+ui::AccessibleValueArea& ModuleStructureView::addParamAccessor (const juce::String& title,
+                                                                const juce::String& paramId,
+                                                                const juce::String& unit,
+                                                                bool logScale,
+                                                                std::function<double (double)> clampValue)
+{
+    ui::AccessibleValueArea::Spec spec;
+    spec.title    = title;
+    spec.unit     = unit;
+    spec.logScale = logScale;
+
+    if (const auto* module = proc.getModule (moduleSlot))
+    {
+        const auto index = findParamIndex (paramId);
+
+        if (index >= 0)
+        {
+            const auto& desc = module->params()[(size_t) index];
+            spec.minValue = (double) desc.minValue;
+            spec.maxValue = (double) desc.maxValue;
+        }
+    }
+
+    spec.get = [this, paramId] { return (double) getParamValue (paramId); };
+    spec.set = [this, paramId, clampValue] (double value)
+    {
+        if (clampValue != nullptr)
+            value = clampValue (value);
+
+        setParamValue (paramId, (float) value);
+        refresh();
+        repaint();
+    };
+
+    auto accessor = std::make_unique<ui::AccessibleValueArea> (std::move (spec));
+    auto& ref = *accessor;
+
+    addAndMakeVisible (ref);
+    ref.setBounds (getLocalBounds());
+    accessors.push_back (std::move (accessor));
+
+    return ref;
 }
 
 void ModuleStructureView::beginUndoGesture (const juce::String& name)

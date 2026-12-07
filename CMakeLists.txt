@@ -182,6 +182,7 @@ set(BFKA_HEADERS
     src/plugin/PluginProcessor.h
     src/plugin/PluginEditor.h
     src/ui/UiTheme.h
+    src/ui/Accessibility.h
     src/ui/BrandFonts.h
     src/ui/BrandLookAndFeel.h
     src/ui/UiPainting.h

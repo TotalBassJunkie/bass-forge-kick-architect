@@ -13,6 +13,7 @@
 #include "ui/overlays/PresetManagerOverlay.h"
 
 #include "core/PresetIO.h"
+#include "ui/Accessibility.h"
 #include "ui/UiTheme.h"
 
 #include <algorithm>
@@ -257,6 +258,11 @@ PresetManagerOverlay::PresetManagerOverlay (PresetManager& managerToUse)
     setOpaque (false);
     setWantsKeyboardFocus (true);
 
+    // N37: Gruppe + Titel. Enter benennt um, Esc schliesst, Pfeile waehlen die Zeile.
+    ui::setAccessibleInfo (*this, "Preset manager", "Rename, duplicate or trash presets; arrow keys select a preset");
+    setFocusContainerType (FocusContainerType::keyboardFocusContainer);
+    nameEditor.setTitle ("Preset name");
+
     titleLabel.setText ("PRESETS", juce::dontSendNotification);
     titleLabel.setFont (ui::theme::titleFont());
     titleLabel.setColour (juce::Label::textColourId, ui::theme::text);
@@ -291,6 +297,11 @@ PresetManagerOverlay::PresetManagerOverlay (PresetManager& managerToUse)
 }
 
 PresetManagerOverlay::~PresetManagerOverlay() = default;
+
+std::unique_ptr<juce::AccessibilityHandler> PresetManagerOverlay::createAccessibilityHandler()
+{
+    return ui::makeGroupHandler (*this);
+}
 
 int PresetManagerOverlay::rowCount() const
 {

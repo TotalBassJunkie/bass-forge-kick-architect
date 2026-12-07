@@ -69,6 +69,10 @@ public:
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
 
+protected:
+    // N37: Overlay als benannte Gruppe fuer Screenreader.
+    std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override;
+
 private:
     class ListModel;
 

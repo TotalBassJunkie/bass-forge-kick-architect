@@ -2,9 +2,12 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <functional>
 #include <memory>
+#include <vector>
 
 #include "plugin/PluginProcessor.h"
+#include "ui/Accessibility.h"
 
 namespace bfka
 {
@@ -71,6 +74,22 @@ protected:
     /** Schreibt die Modul-Zustaende in die Kette, falls etwas ansteht. */
     void flushStructureWriteBack();
 
+    // --- Barrierefreiheit (N37) ----------------------------------------------
+
+    /**
+     * Legt einen unsichtbaren Slider-Stellvertreter fuer den Modul-Parameter
+     * `paramId` an (Bereich aus dem Parameter-Descriptor). Schreiben geht ueber
+     * `setParamValue`, danach `refresh()` + `repaint()`. `clampValue` darf den
+     * Wert zusaetzlich begrenzen (z. B. Crossover x1 < x2).
+     */
+    ui::AccessibleValueArea& addParamAccessor (const juce::String& title,
+                                               const juce::String& paramId,
+                                               const juce::String& unit = {},
+                                               bool logScale = false,
+                                               std::function<double (double)> clampValue = {});
+
+    std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override;
+
     /** Modulzeiger als `T*` (nullptr, wenn der Platz leer/falscher Typ ist). */
     template <typename T>
     T* moduleAs() const
@@ -84,6 +103,8 @@ protected:
 private:
     bool undoGestureOpen = false;
     bool structureDirty  = false;
+
+    std::vector<std::unique_ptr<ui::AccessibleValueArea>> accessors;
 };
 
 /**
