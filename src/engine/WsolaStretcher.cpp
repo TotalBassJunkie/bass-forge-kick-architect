@@ -393,10 +393,15 @@ void WsolaStretcher::process (const juce::AudioBuffer<float>& input,
         if (grain > 0 && searchRadius > 0)
         {
             // Referenz: der Ueberlappungsbereich des vorigen Grains im Quellsignal.
-            const int templatePos = previousPos + hop;
+            // K3: `mono`/`prefixSquares` sind ueber den **gepaddeten** Puffer
+            // aufgebaut; die Suche muss deshalb in denselben Koordinaten laufen
+            // wie der Schreibpfad unten (`pad + readPos + n`). Ohne den Offset
+            // korrelierte das Template gegen die Nullrampe und der Phasenausgleich
+            // landete an der falschen Stelle.
+            const int templatePos = pad + previousPos + hop;
 
             const GrainMatch found = findBestGrain (mono.data(), prefixSquares,
-                                                    templatePos, readPos, overlap,
+                                                    templatePos, pad + readPos, overlap,
                                                     searchRadius, (double) settings_.tolerance,
                                                     paddedLength);
 

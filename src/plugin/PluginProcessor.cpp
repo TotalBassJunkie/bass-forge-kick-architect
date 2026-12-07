@@ -8,11 +8,44 @@
 #include "core/Log.h"
 #include "core/WavWriter.h"
 #include "engine/OfflineRenderer.h"
+#include "fx/FxParamBridge.h"
 #include "fx/modules/KickShaperModule.h"
 #include "library/SampleLibrary.h"
 
 namespace bfka
 {
+
+namespace
+{
+    /**
+     * K1 (Audit 2026-11-18): klammert Engine-/Ketten-Mutationen vom Message-
+     * Thread gegen den Audio-Thread. `suspendProcessing()` ist in JUCE ein
+     * einfacher Schalter, kein Zaehler; damit verschachtelte Aufrufe (z. B.
+     * `startDemoKick()` -> `applyState()`) den Audio-Thread nicht zu frueh
+     * freigeben, stellt der Waechter den vorherigen Zustand wieder her.
+     */
+    class ScopedAudioSuspend final
+    {
+    public:
+        explicit ScopedAudioSuspend (juce::AudioProcessor& processor)
+            : proc (processor), wasSuspended (processor.isSuspended())
+        {
+            proc.suspendProcessing (true);
+        }
+
+        ~ScopedAudioSuspend()
+        {
+            if (! wasSuspended)
+                proc.suspendProcessing (false);
+        }
+
+    private:
+        juce::AudioProcessor& proc;
+        bool wasSuspended;
+
+        JUCE_DECLARE_NON_COPYABLE (ScopedAudioSuspend)
+    };
+} // namespace
 
 PluginProcessor::PluginProcessor()
     : juce::AudioProcessor (BusesProperties()
@@ -30,10 +63,24 @@ PluginProcessor::PluginProcessor()
     // ueberschrieben; so gibt es nur ein Schema fuer den Gesamt-Zustand (B-143).
     extraState = KickState{}.toValueTree();
 
+    // K2: Host-Automation der FX-Proxy-Parameter auf die Module spiegeln.
+    const auto& registry = ParameterRegistry::get();
+
+    for (int slot = 0; slot < registry.numFxSlots(); ++slot)
+        for (int proxy = 0; proxy < FxParamBridge::kNumProxies; ++proxy)
+            apvts.addParameterListener (FxParamBridge::parameterId (slot, proxy), this);
+
     log::i (juce::String (Version::productName) + " " + Version::get() + " gestartet");
 }
 
-PluginProcessor::~PluginProcessor() = default;
+PluginProcessor::~PluginProcessor()
+{
+    const auto& registry = ParameterRegistry::get();
+
+    for (int slot = 0; slot < registry.numFxSlots(); ++slot)
+        for (int proxy = 0; proxy < FxParamBridge::kNumProxies; ++proxy)
+            apvts.removeParameterListener (FxParamBridge::parameterId (slot, proxy), this);
+}
 
 juce::AudioProcessorValueTreeState::ParameterLayout PluginProcessor::createLayout()
 {
@@ -340,6 +387,9 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
 
 void PluginProcessor::triggerKick()
 {
+    // K1a: `noteOn()` schreibt in die Voice-Strukturen des Audio-Threads.
+    ScopedAudioSuspend suspend (*this);
+
     renderer.noteOn();
 }
 
@@ -374,6 +424,9 @@ bool PluginProcessor::setSlotSample (int slot, const juce::File& file, juce::Str
     if (! contentRoot.isDirectory())
         contentRoot = defaultContentRoot();
 
+    // K1a: Puffer tauschen, waehrend die Voice sie lesen kann.
+    ScopedAudioSuspend suspend (*this);
+
     SampleRef ref;
     ref.fileName = file.getFileName();
     ref.absPath  = file.getFullPathName();
@@ -407,6 +460,9 @@ void PluginProcessor::clearSlotSample (int slot)
     if (! juce::isPositiveAndBelow (slot, KickState::kNumSlots))
         return;
 
+    // K1a: der Slot-Puffer wird freigegeben, waehrend die Voice ihn lesen kann.
+    ScopedAudioSuspend suspend (*this);
+
     auto state = captureState();
     state.clearSample (slot);
     extraState = state.toValueTree();
@@ -419,12 +475,17 @@ void PluginProcessor::applySlotSettings (int slot)
     if (! juce::isPositiveAndBelow (slot, KickState::kNumSlots))
         return;
 
+    // K1a: Voice-Einstellungen werden live in den Audio-Thread geschrieben.
+    ScopedAudioSuspend suspend (*this);
+
     // Der Zustand traegt die Parameterwerte (APVTS ist die Wahrheit).
     assembler.applySlotSettings (slot, captureState(), renderer);
 }
 
 void PluginProcessor::applyAllSlotSettings()
 {
+    ScopedAudioSuspend suspend (*this);
+
     const auto state = captureState();
 
     for (int slot = 0; slot < KickState::kNumSlots; ++slot)
@@ -572,6 +633,9 @@ namespace
 
 void PluginProcessor::loadFxDemoChain()
 {
+    // K1b: `setFxChain()` baut die Module neu; nicht parallel zum Rendern.
+    ScopedAudioSuspend suspend (*this);
+
     FxChain chain;
 
     // 1) Multiband: deutliche Dynamik, Linearphase aus (Latenz 0).
@@ -650,6 +714,10 @@ void PluginProcessor::loadFxDemoChain()
 
     setFxChain (chain);
 
+    // K2: die Demo-Attribute sind jetzt der Engine-Stand; die Host-Proxys
+    // sollen denselben Wert zeigen, damit Automation und Preset zusammenpassen.
+    syncProxiesFromChain();
+
     log::i ("FX-Demo-Kette: " + juce::String ((int) chain.modules.size())
             + " Module, Latenz " + juce::String (getLatencySamples()) + " Samples");
 }
@@ -715,6 +783,8 @@ bool PluginProcessor::startDemoKick()
     }
 
     // `applyState()` laedt die Sample-Referenzen selbst in den Renderer (B-154).
+    // K1a/K1b: die Klammer deckt auch das abschliessende `noteOn()` mit ab.
+    ScopedAudioSuspend suspend (*this);
     applyState (state);
 
     const auto loaded = getNumFilledSlots();
@@ -762,11 +832,205 @@ KickState PluginProcessor::captureState() const
         if (auto* p = apvts.getRawParameterValue (d.id))
             state.setParam (d.id, p->load());
 
+    // K2: Skalare, MIX und OUT GAIN aus der Engine in den Snapshot spiegeln.
+    // Die Engine ist der Klang-Stand (auch nach Host-Automation); geschrieben
+    // wird nur, was wirklich abweicht, damit exakte Preset-Doubles erhalten
+    // bleiben.
+    auto& chain = state.fxChain();
+
+    for (size_t slot = 0; slot < chain.modules.size(); ++slot)
+    {
+        auto& moduleState = chain.modules[slot];
+
+        if (! moduleState.data.isValid())
+            moduleState.data = juce::ValueTree (juce::Identifier ("Module"));
+
+        if (const auto* module = fxChain.moduleAt ((int) slot))
+        {
+            const auto& descriptors = module->params();
+
+            for (int proxy = 0; proxy < FxParamBridge::kNumProxies; ++proxy)
+            {
+                const auto* mapping = FxParamBridge::mapping (module->type(), proxy);
+
+                if (mapping == nullptr)
+                    continue;
+
+                for (size_t i = 0; i < descriptors.size(); ++i)
+                {
+                    if (descriptors[i].id != mapping->attribute)
+                        continue;
+
+                    const juce::Identifier id (mapping->attribute);
+                    const auto value = (double) module->getParam ((int) i);
+                    const auto tolerance = juce::jmax (1.0e-6, std::abs (value) * 1.0e-7);
+
+                    if (! moduleState.data.hasProperty (id)
+                        || std::abs ((double) moduleState.data.getProperty (id) - value) > tolerance)
+                        moduleState.data.setProperty (id, juce::var (value), nullptr);
+
+                    break;
+                }
+            }
+        }
+
+        if (fxChain.isPrepared())
+        {
+            moduleState.mix     = fxChain.moduleMix ((int) slot);
+            moduleState.outGain = fxChain.moduleOutGain ((int) slot);
+        }
+    }
+
     return state;
+}
+
+// ---------------------------------------------------------------------------
+// FX-Proxy-Bridge (K2)
+// ---------------------------------------------------------------------------
+void PluginProcessor::parameterChanged (const juce::String& parameterID, float newValue)
+{
+    // Nur `fx<S>_p<M>`. Der Listener kann je nach Host auch auf dem
+    // Audio-Thread laufen: hier wird deshalb nicht allokiert und kein Zustand
+    // angefasst, nur der DSP-Parameter gesetzt.
+    const auto length = parameterID.length();
+
+    if (length < 6 || parameterID[0] != 'f' || parameterID[1] != 'x')
+        return;
+
+    if (proxySyncInProgress.load (std::memory_order_relaxed))
+        return;
+
+    int  pos  = 2;
+    int  slot = 0;
+    bool seen = false;
+
+    while (pos < length && parameterID[pos] >= '0' && parameterID[pos] <= '9')
+    {
+        slot = slot * 10 + (int) (parameterID[pos] - '0');
+        ++pos;
+        seen = true;
+    }
+
+    if (! seen || pos + 2 > length || parameterID[pos] != '_' || parameterID[pos + 1] != 'p')
+        return;
+
+    pos += 2;
+    int index = 0;
+    seen = false;
+
+    while (pos < length && parameterID[pos] >= '0' && parameterID[pos] <= '9')
+    {
+        index = index * 10 + (int) (parameterID[pos] - '0');
+        ++pos;
+        seen = true;
+    }
+
+    if (! seen || pos != length)
+        return;
+
+    applyProxyValueToModule (slot, index, newValue);
+}
+
+void PluginProcessor::applyProxyValueToModule (int slot, int proxyIndex, float normalised)
+{
+    const auto value = juce::jlimit (0.0f, 1.0f, normalised);
+
+    if (proxyIndex == FxParamBridge::kMixIndex)
+    {
+        fxChain.setModuleMix (slot, value);
+        return;
+    }
+
+    if (proxyIndex == FxParamBridge::kOutGainIndex)
+    {
+        fxChain.setModuleOutGain (slot, value * 2.0f);
+        return;
+    }
+
+    auto* module = fxChain.moduleAt (slot);
+
+    if (module == nullptr)
+        return;
+
+    const auto* mapping = FxParamBridge::mapping (module->type(), proxyIndex);
+
+    if (mapping == nullptr)
+        return;
+
+    const auto& descriptors = module->params();
+
+    for (size_t i = 0; i < descriptors.size(); ++i)
+    {
+        if (descriptors[i].id != mapping->attribute)
+            continue;
+
+        module->setParam ((int) i, FxParamBridge::toEngineering (*mapping, value));
+        return;
+    }
+}
+
+void PluginProcessor::syncProxyFromModule (int slot, int proxyIndex)
+{
+    if (slot < 0 || slot >= (int) currentChain.modules.size())
+        return;
+
+    if (proxyIndex < 0 || proxyIndex >= FxParamBridge::kNumProxies)
+        return;
+
+    // Rueckkopplung vermeiden: `setValueNotifyingHost` ruft den Listener
+    // synchron, der das Flag sieht und aussteigt.
+    bool expected = false;
+
+    if (! proxySyncInProgress.compare_exchange_strong (expected, true))
+        return;
+
+    auto normalised = -1.0f;
+
+    if (proxyIndex == FxParamBridge::kMixIndex)
+        normalised = fxChain.isPrepared() ? fxChain.moduleMix (slot)
+                                          : currentChain.modules[(size_t) slot].mix;
+    else if (proxyIndex == FxParamBridge::kOutGainIndex)
+        normalised = 0.5f * (fxChain.isPrepared()
+                                 ? fxChain.moduleOutGain (slot)
+                                 : currentChain.modules[(size_t) slot].outGain);
+    else if (const auto* module = fxChain.moduleAt (slot))
+    {
+        if (const auto* mapping = FxParamBridge::mapping (module->type(), proxyIndex))
+        {
+            const auto& descriptors = module->params();
+
+            for (size_t i = 0; i < descriptors.size(); ++i)
+            {
+                if (descriptors[i].id != mapping->attribute)
+                    continue;
+
+                normalised = FxParamBridge::toNormalised (*mapping, module->getParam ((int) i));
+                break;
+            }
+        }
+    }
+
+    if (normalised >= 0.0f)
+        if (auto* parameter = apvts.getParameter (FxParamBridge::parameterId (slot, proxyIndex)))
+            parameter->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, normalised));
+
+    proxySyncInProgress.store (false, std::memory_order_relaxed);
+}
+
+void PluginProcessor::syncProxiesFromChain()
+{
+    for (int slot = 0; slot < (int) currentChain.modules.size(); ++slot)
+        for (int proxy = 0; proxy < FxParamBridge::kNumProxies; ++proxy)
+            syncProxyFromModule (slot, proxy);
 }
 
 void PluginProcessor::applyState (const KickState& state)
 {
+    // K1: Parameter, Slots und FX-Kette werden hier komplett umgebaut. Die
+    // Klammer deckt Undo/Redo, Preset-Laden, Projekt-Recall und den Demo-Kick
+    // ab; verschachtelte Aufrufe bleiben durch den Waechter korrekt.
+    ScopedAudioSuspend suspend (*this);
+
     const auto& registry = ParameterRegistry::get();
     const auto& all = registry.all();
 
@@ -826,6 +1090,10 @@ void PluginProcessor::rebuildEngineChain()
 
 void PluginProcessor::setFxChain (const FxChain& chain)
 {
+    // K1b: `fxChain.setChain()` allokiert und bereitet Module vor. Zentrale
+    // Klammer, damit kein Aufrufer (UI, Demo, Modul-Preset) sie vergessen kann.
+    ScopedAudioSuspend suspend (*this);
+
     currentChain = chain;
     storeFxChainInExtraState();
 
@@ -898,6 +1166,16 @@ void PluginProcessor::setModuleParam (int slot, int index, float engineeringValu
 
     moduleState->data.setProperty (juce::Identifier (desc.id), juce::var ((double) clamped), nullptr);
 
+    // K2: denselben Wert in den Host-Proxy schreiben, damit Automation und
+    // Preset nicht auseinanderlaufen.
+    for (int proxy = 0; proxy < FxParamBridge::kNumProxies; ++proxy)
+        if (const auto* mapping = FxParamBridge::mapping (module->type(), proxy);
+            mapping != nullptr && desc.id == mapping->attribute)
+        {
+            syncProxyFromModule (slot, proxy);
+            break;
+        }
+
     storeFxChainInExtraState();
 }
 
@@ -934,6 +1212,15 @@ void PluginProcessor::setModuleAttribute (int slot, const juce::String& id, doub
             module->setParam ((int) i, juce::jlimit (descriptors[i].minValue,
                                                      descriptors[i].maxValue,
                                                      (float) engineeringValue));
+
+            for (int proxy = 0; proxy < FxParamBridge::kNumProxies; ++proxy)
+                if (const auto* mapping = FxParamBridge::mapping (module->type(), proxy);
+                    mapping != nullptr && id == mapping->attribute)
+                {
+                    syncProxyFromModule (slot, proxy);
+                    break;
+                }
+
             break;
         }
     }
@@ -952,6 +1239,7 @@ void PluginProcessor::setModuleMix (int slot, float mix01)
 
     fxChain.setModuleMix (slot, value);
     moduleState->mix = value;
+    syncProxyFromModule (slot, FxParamBridge::kMixIndex);
 
     storeFxChainInExtraState();
 }
@@ -967,6 +1255,7 @@ void PluginProcessor::setModuleOutGain (int slot, float gain)
 
     fxChain.setModuleOutGain (slot, value);
     moduleState->outGain = value;
+    syncProxyFromModule (slot, FxParamBridge::kOutGainIndex);
 
     storeFxChainInExtraState();
 }
@@ -1043,6 +1332,10 @@ void PluginProcessor::writeBackModuleStates()
         if (ir.isString())
             data.setProperty (juce::Identifier ("ir"), ir, nullptr);
     }
+
+    // K2: die Engine ist nach dem Writeback die Wahrheit; die Host-Proxys
+    // werden darauf nachgezogen.
+    syncProxiesFromChain();
 
     storeFxChainInExtraState();
 }

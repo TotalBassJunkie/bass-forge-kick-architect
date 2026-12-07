@@ -1,0 +1,39 @@
+# IMPLEMENTATION_PLAN — Audit-Behebung (Quelle: docs/AUDIT-HANDOFF-2026-11-18.md)
+
+Regeln fuer jede Phase: String-Literale nur ASCII, LF/UTF-8 ohne BOM, neue Dateien in
+`CMakeLists.txt` und `tests/CMakeLists.txt`, Build nur unter `C:\bfka-build`, pro Fix ein
+Test, kein Test loeschen. Ein Commit je Phase, danach Push auf `origin/main`.
+
+## Phase 0 — Vorarbeit sichern
+Goal: bereits gebaute Fixes K1, K2, K3, H11, H18-H21 committen.
+Success Criteria: Debug-Suite gruen.
+Tests: BFKA_Tests.exe Debug.
+Status: Complete (542 Testfaelle gruen)
+
+## Phase A — K1-Reste + Review
+Goal: alle Engine-/Ketten-Mutationen vom Message-Thread einheitlich ueber den Wachter
+geklammert; keine rohen suspendProcessing(true/false) mehr, die verschachtelt zu frueh
+freigeben; PluginEditor onPresetActivated, triggerKick, KickShaperView abgedeckt.
+Success Criteria: grep zeigt keine ungeschuetzten Aufrufer; Threading-Test vorhanden.
+Tests: RobustnessTests [plugin][threading].
+Status: Not Started
+
+## Phase B — HOCH-DSP
+Goal: H1, H3, H4, H5, H6, H8, H9, H10.
+Success Criteria: je Fund ein Verifizieren-Test aus dem Audit.
+Tests: PitchStretchTests, Multiband/Filters/Distortion/DynamicEq/Convolver-Tests.
+Status: Not Started
+
+## Phase C — HOCH-UI/Library
+Goal: H12, H13, H14, H15, H16, H17.
+Success Criteria: je Fund ein Test.
+Tests: FxPageTests, SidechainTests, SampleLibraryTests.
+Status: Not Started
+
+## Phase D — MITTEL
+Goal: M1-M28.
+Status: Not Started
+
+## Phase E — NIEDRIG / Doku
+Goal: N1-N44, D1-D3.
+Status: Not Started

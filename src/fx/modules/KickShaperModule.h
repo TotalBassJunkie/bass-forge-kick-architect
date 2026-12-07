@@ -2,6 +2,7 @@
 
 #include <array>
 #include <atomic>
+#include <memory>
 #include <vector>
 
 #include "fx/FxModule.h"
@@ -260,6 +261,22 @@ private:
     /** Wert der (sortierten) Punktfolge an Position `position`. */
     float evaluatePath (const std::vector<Pt>& curve, int shapeMode, double position) const noexcept;
 
+    /**
+     * Laufzeit-Kopie der Huellkurve fuer den Audio-Thread (K1c).
+     *
+     * `setEnvelopePoints()` baut auf dem Message-Thread eine neue,
+     * unveraenderliche Liste und tauscht nur den Zeiger atomar aus. `process()`
+     * laedt ihn einmal pro Block; es gibt damit keinen Vektor, der waehrend
+     * des Renderns sortiert oder freigegeben wird.
+     */
+    using PathPtr = std::shared_ptr<const std::vector<Pt>>;
+
+    /** Aktuelle Laufzeit-Kopie (Atomar, ohne Sperre). */
+    PathPtr currentPath() const noexcept
+    {
+        return activePath.load (std::memory_order_acquire);
+    }
+
     double preparedSampleRate = 48000.0;
     int    preparedBlockSize  = 512;
 
@@ -289,9 +306,10 @@ private:
     // Anzeige-Werte (Message-Thread, in Anzeige-Einheiten)
     std::array<float, (size_t) kNumParams> values { 1.0f, 1.0f, 1.0f, 0.0f, 100.0f };
 
-    // Huellkurve: Rohform (Zustand) und sortierte Laufzeit-Kopie
+    // Huellkurve: Rohform (Zustand, nur Message-Thread) und sortierte
+    // Laufzeit-Kopie als atomar getauschter Zeiger (K1c).
     std::vector<Pt> points;
-    std::vector<Pt> path;
+    std::atomic<PathPtr> activePath { nullptr };
 
     // Diagnose (Audio-Thread schreibt, Tests lesen)
     std::atomic<float> diagPosition  { 0.0f };

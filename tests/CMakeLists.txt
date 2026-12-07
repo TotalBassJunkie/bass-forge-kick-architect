@@ -13,6 +13,7 @@ target_sources(BFKA_Tests PRIVATE
     ParameterRegistryTests.cpp
     KickStateTests.cpp
     FxChainTests.cpp
+    FxParamBridgeTests.cpp
     SampleLibraryFileNameTests.cpp
     StyleModelTests.cpp
     RandomizerEngineTests.cpp
@@ -135,6 +136,7 @@ target_sources(BFKA_Tests PRIVATE
     ../src/ui/editors/FinalizerView.cpp
     ../src/fx/FxFactory.cpp
     ../src/fx/FxChainProcessor.cpp
+    ../src/fx/FxParamBridge.cpp
     ../src/fx/modules/ConvolverModule.cpp
     ../src/fx/modules/DistortionModule.cpp
     ../src/fx/modules/DynamicEqModule.cpp

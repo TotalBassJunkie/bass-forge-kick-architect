@@ -86,6 +86,43 @@ TEST_CASE ("Zustand ueberlebt ValueTree-Roundtrip", "[state]")
     REQUIRE (restored->isKeyTracked (3));
 }
 
+TEST_CASE ("getSample guardet ungueltige Slots", "[state]")
+{
+    KickState state;
+
+    // H18: Release-Builds duerfen bei -1/12 nicht ausserhalb des Arrays lesen.
+    REQUIRE_FALSE (state.getSample (-1).has_value());
+    REQUIRE_FALSE (state.getSample (KickState::kNumSlots).has_value());
+    REQUIRE_FALSE (state.getSample (9999).has_value());
+
+    SampleRef ref;
+    ref.fileName = "Kick.wav";
+    state.setSample (0, ref);
+    REQUIRE (state.getSample (0).has_value());
+    REQUIRE_FALSE (state.getSample (-1).has_value());
+}
+
+TEST_CASE ("Align-Einstellungen ueberleben den Roundtrip", "[state]")
+{
+    KickState state;
+    state.align().enabled       = false;
+    state.align().method        = AlignMethod::stretchPunch;
+    state.align().tightness     = AlignMode::tight;
+    state.align().phaseAlign    = false;
+    state.align().stretchCrunch = false;
+
+    const auto tree = state.toValueTree();
+    juce::String error;
+    const auto restored = KickState::fromValueTree (tree, error);
+
+    REQUIRE (restored.has_value());
+    REQUIRE_FALSE (restored->align().enabled);
+    REQUIRE (restored->align().method == AlignMethod::stretchPunch);
+    REQUIRE (restored->align().tightness == AlignMode::tight);
+    REQUIRE_FALSE (restored->align().phaseAlign);
+    REQUIRE_FALSE (restored->align().stretchCrunch);
+}
+
 TEST_CASE ("Rollen-Namen sind eindeutig", "[state]")
 {
     REQUIRE (roleFromString ("punch")  == Role::punch);

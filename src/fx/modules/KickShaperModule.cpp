@@ -206,6 +206,10 @@ void KickShaperModule::process (juce::AudioBuffer<float>& buffer)
                                            targetShape.load (std::memory_order_relaxed));
     const auto linearSafe  = targetLinear.load (std::memory_order_relaxed);
 
+    // K1c: Huellkurve einmal pro Block atomar einziehen. Der Zeiger haelt die
+    // Liste bis zum Blockende am Leben, auch wenn parallel eine neue gebaut wird.
+    const auto pathSnapshot = currentPath();
+
     const auto kickLengthSeconds = juce::jlimit (kMinRenderLengthSeconds, kMaxRenderLengthSeconds,
                                                  lengthSeconds.load (std::memory_order_relaxed));
 
@@ -270,7 +274,9 @@ void KickShaperModule::process (juce::AudioBuffer<float>& buffer)
         if (! triggered)
             phase = 0.0;
 
-        const auto envelope = evaluatePath (path, shapeMode, phase);
+        const auto envelope = (pathSnapshot != nullptr)
+                                  ? evaluatePath (*pathSnapshot, shapeMode, phase)
+                                  : 1.0f;
 
         lastEnvelope = envelope;
         lastPosition = (float) phase;
@@ -358,15 +364,15 @@ void KickShaperModule::rebuildPath()
 {
     // Fuer die Auswertung wird nach x sortiert; der Zustand (`points`) behaelt
     // die Reihenfolge, in der er gesetzt wurde (Round-Trip).
-    path = points;
+    std::vector<Pt> sorted = points;
 
-    std::sort (path.begin(), path.end(),
+    std::sort (sorted.begin(), sorted.end(),
                [] (const Pt& a, const Pt& b) { return a.x < b.x; });
 
     std::vector<Pt> unique;
-    unique.reserve (path.size());
+    unique.reserve (sorted.size());
 
-    for (const auto& point : path)
+    for (const auto& point : sorted)
     {
         // Entartete Positionen: der zuletzt gelesene Punkt gewinnt.
         if (! unique.empty() && point.x - unique.back().x <= kPointEpsilon)
@@ -375,7 +381,11 @@ void KickShaperModule::rebuildPath()
             unique.push_back (point);
     }
 
-    path = unique;
+    // K1c: neue, unveraenderliche Liste bauen und den Zeiger atomar tauschen.
+    // Der Audio-Thread sieht entweder die alte oder die neue Kurve, nie eine
+    // halb sortierte.
+    activePath.store (std::make_shared<const std::vector<Pt>> (std::move (unique)),
+                      std::memory_order_release);
 }
 
 // ===========================================================================
@@ -500,12 +510,20 @@ float KickShaperModule::evaluatePath (const std::vector<Pt>& curve,
 
 float KickShaperModule::evaluateEnvelope (double position) const noexcept
 {
-    return evaluatePath (path, targetShape.load (std::memory_order_relaxed), position);
+    const auto curve = currentPath();
+
+    return (curve != nullptr)
+               ? evaluatePath (*curve, targetShape.load (std::memory_order_relaxed), position)
+               : 1.0f;
 }
 
 float KickShaperModule::evaluateEnvelopeForShape (int shapeMode, double position) const noexcept
 {
-    return evaluatePath (path, juce::jlimit (0, kNumShapes - 1, shapeMode), position);
+    const auto curve = currentPath();
+
+    return (curve != nullptr)
+               ? evaluatePath (*curve, juce::jlimit (0, kNumShapes - 1, shapeMode), position)
+               : 1.0f;
 }
 
 // ===========================================================================
@@ -555,11 +573,13 @@ void KickShaperModule::setState (const juce::ValueTree& state)
             continue;
 
         const auto value = state.getProperty (attribute);
+        double parsed = 0.0;
 
-        if (! (value.isDouble() || value.isInt() || value.isInt64() || value.isBool()))
+        // H11: XML-Attribute sind Strings; beide Formen lesen.
+        if (! readFxNumber (value, parsed))
             continue;
 
-        setParam (i, juce::jlimit (desc.minValue, desc.maxValue, (float) (double) value));
+        setParam (i, juce::jlimit (desc.minValue, desc.maxValue, (float) parsed));
     }
 
     // 2) Huellkurve: alle <Pt>-Kinder in Reihenfolge; kein Punkt = Werkskurve.

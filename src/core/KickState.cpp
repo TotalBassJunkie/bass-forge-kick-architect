@@ -20,6 +20,9 @@ namespace
     const juce::Identifier kStretchMode   { "stretchMode" };
     const juce::Identifier kAlignPhase    { "alignPhase" };
     const juce::Identifier kAlignStretch  { "alignStretchCrunch" };
+    const juce::Identifier kAlignEnabled  { "alignEnabled" };
+    const juce::Identifier kAlignMethod   { "alignMethod" };
+    const juce::Identifier kAlignTightness{ "alignTightness" };
 
     /** Setzt eine Property nur, wenn sie noch fehlt (B-16: nie ueberschreiben). */
     void ensureProperty (juce::ValueTree& tree, const juce::Identifier& id, const juce::var& value)
@@ -107,7 +110,13 @@ KickState::KickState()
 
 const std::optional<SampleRef>& KickState::getSample (int slot) const noexcept
 {
-    jassert (juce::isPositiveAndBelow (slot, kNumSlots));
+    // H18: wie die Schwester-Accessors guarden. `jassert` ist im Release ein
+    // No-op; ein negativer Index wuerde sonst als riesiges size_t lesen.
+    static const std::optional<SampleRef> kEmpty;
+
+    if (! juce::isPositiveAndBelow (slot, kNumSlots))
+        return kEmpty;
+
     return samples[(size_t) slot];
 }
 
@@ -221,6 +230,12 @@ juce::ValueTree KickState::migrateTo (juce::ValueTree tree, int targetVersion)
     // unbekannte Properties und Kinder bleiben unangetastet.
     const int fromVersion = juce::jmax (1, schemaVersionOf (copy));
 
+    // H19: ein neuerer Baum darf nicht auf eine aeltere Zielversion
+    // zurueckgestempelt werden - sonst ginge die Herkunft verloren und eine
+    // spaetere Migration liefe ein zweites Mal ueber bereits migrierte Daten.
+    if (fromVersion >= targetVersion)
+        return copy;
+
     for (int version = fromVersion; version < targetVersion; ++version)
     {
         switch (version)
@@ -248,6 +263,15 @@ juce::ValueTree KickState::toValueTree() const
     root.setProperty ("bpm", bpmValue, nullptr);
     root.setProperty (kStretchMode, (int) stretch, nullptr);
     root.setProperty (kBpmMode, (int) bpm, nullptr);
+
+    // H20: die Align-Konfiguration gehoert in jedes Preset; die Migration hat
+    // alignPhase/alignStretchCrunch schon immer geschrieben, gelesen wurde
+    // sie nie.
+    root.setProperty (kAlignEnabled,   alignSettings.enabled, nullptr);
+    root.setProperty (kAlignMethod,    (int) alignSettings.method, nullptr);
+    root.setProperty (kAlignTightness, (int) alignSettings.tightness, nullptr);
+    root.setProperty (kAlignPhase,     alignSettings.phaseAlign, nullptr);
+    root.setProperty (kAlignStretch,   alignSettings.stretchCrunch, nullptr);
 
     juce::ValueTree slots (kSlotsType);
     for (int slot = 0; slot < kNumSlots; ++slot)
@@ -304,6 +328,13 @@ std::optional<KickState> KickState::fromValueTree (const juce::ValueTree& tree, 
     state.bpmValue   = (double) migrated.getProperty ("bpm", 150.0);
     state.stretch    = (StretchMode) (int) migrated.getProperty (kStretchMode, 0);
     state.bpm        = (BpmMode)     (int) migrated.getProperty (kBpmMode, 0);
+
+    // H20: Align-Einstellungen mit den Werkswerten aus KickState.h lesen.
+    state.alignSettings.enabled = (bool) migrated.getProperty (kAlignEnabled, true);
+    state.alignSettings.method  = (AlignMethod) juce::jlimit (0, 1, (int) migrated.getProperty (kAlignMethod, 0));
+    state.alignSettings.tightness = (AlignMode) juce::jlimit (0, 2, (int) migrated.getProperty (kAlignTightness, 1));
+    state.alignSettings.phaseAlign    = (bool) migrated.getProperty (kAlignPhase, true);
+    state.alignSettings.stretchCrunch = (bool) migrated.getProperty (kAlignStretch, true);
 
     const auto slots = migrated.getChildWithName (kSlotsType);
     for (int i = 0; i < slots.getNumChildren(); ++i)

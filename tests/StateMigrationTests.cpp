@@ -71,6 +71,20 @@ TEST_CASE ("Migration: Rundweg laedt weiter", "[core][migration]")
     REQUIRE (error.isEmpty());
 }
 
+TEST_CASE ("Migration: neuerer Stand wird nicht zurueckgestempelt", "[core][migration]")
+{
+    // H19: schemaVersion 5 bei Ziel 2 muss 5 bleiben; sonst verliert der Baum
+    // seine Herkunft und eine spaetere 2->3-Migration liefe doppelt.
+    juce::ValueTree tree ("BFKAKick");
+    KickState::setSchemaVersion (tree, 5);
+    tree.setProperty ("meinFeld", 42, nullptr);
+
+    const auto migrated = KickState::migrateTo (tree, 2);
+
+    REQUIRE (KickState::schemaVersionOf (migrated) == 5);
+    REQUIRE ((int) migrated.getProperty ("meinFeld") == 42);
+}
+
 TEST_CASE ("Migration: Version 0 ist harmlos", "[core][migration]")
 {
     // Ohne Zielversion darf nichts passieren - und nichts werfen.

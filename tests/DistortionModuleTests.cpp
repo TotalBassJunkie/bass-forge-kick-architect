@@ -131,7 +131,8 @@ TEST_CASE ("Distortion: Typ und Parameter-Tabelle", "[fx][dist]")
     REQUIRE (params[0].unit == "%");
 
     REQUIRE_THAT (params[1].minValue, WithinAbs (0.0f, 1e-9));
-    REQUIRE_THAT (params[1].maxValue, WithinAbs (9.0f, 1e-9));
+    // H21: die Referenz kennt 12 Modi (1...12).
+    REQUIRE_THAT (params[1].maxValue, WithinAbs (12.0f, 1e-9));
     REQUIRE_THAT (params[1].defaultValue, WithinAbs (1.0f, 1e-9));
 
     REQUIRE_THAT (params[2].minValue, WithinAbs (2.0f, 1e-9));
@@ -171,7 +172,7 @@ TEST_CASE ("Distortion: setParam klemmt und ignoriert ungueltige Indizes", "[fx]
     REQUIRE_THAT (module.getParam (DistortionModule::paramMode), WithinAbs (0.0f, 1e-9));
 
     module.setParam (DistortionModule::paramMode, 42.0f);
-    REQUIRE_THAT (module.getParam (DistortionModule::paramMode), WithinAbs (9.0f, 1e-9));
+    REQUIRE_THAT (module.getParam (DistortionModule::paramMode), WithinAbs (12.0f, 1e-9));
 
     module.setParam (-1, 1.0f);
     module.setParam (99, 1.0f);

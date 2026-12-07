@@ -99,7 +99,9 @@ DistortionModule::DistortionModule()
 {
     // Parameter in Anzeige-Reihenfolge (Index == Nummer fuer setParam/getParam).
     descriptors.push_back ({ "drive",  "Drive",   0.0f, 100.0f, 25.0f, "%" });
-    descriptors.push_back ({ "mode",   "Mode",    0.0f,   9.0f,  1.0f, ""  });
+    // H21: die Referenz nutzt 12 Modi (1...12); unbekannte Indizes klemmt
+    // `toMode()` auf den letzten implementierten Modus.
+    descriptors.push_back ({ "mode",   "Mode",    0.0f,  12.0f,  1.0f, ""  });
     descriptors.push_back ({ "folds",  "Folds",   2.0f,   8.0f,  2.0f, ""  });
     descriptors.push_back ({ "agc",    "AGC",     0.0f,   1.0f,  1.0f, ""  });
     descriptors.push_back ({ "eqmode", "EQ",      0.0f,   2.0f,  0.0f, ""  });
@@ -568,11 +570,13 @@ void DistortionModule::setState (const juce::ValueTree& state)
             continue;
 
         const auto value = state.getProperty (attribute);
+        double parsed = 0.0;
 
-        if (! (value.isDouble() || value.isInt() || value.isInt64() || value.isBool()))
+        // H11: XML-Attribute sind Strings; beide Formen lesen.
+        if (! readFxNumber (value, parsed))
             continue;
 
-        setParam (i, juce::jlimit (desc.minValue, desc.maxValue, (float) (double) value));
+        setParam (i, juce::jlimit (desc.minValue, desc.maxValue, (float) parsed));
     }
 
     // 2) Kurve: alle <WNode>-Kinder in Reihenfolge; kein Knoten = Werkskurve.

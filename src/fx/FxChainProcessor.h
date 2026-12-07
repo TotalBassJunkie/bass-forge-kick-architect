@@ -151,6 +151,15 @@ public:
     void setModuleMix (int moduleIndex, float newMix) noexcept;
     void setModuleOutGain (int moduleIndex, float newOutGain) noexcept;
 
+    /** Aktueller MIX eines Kettenplatzes (0 bei ungueltigem Index). */
+    float moduleMix (int moduleIndex) const noexcept;
+
+    /** Aktueller OUT GAIN eines Kettenplatzes (0 bei ungueltigem Index). */
+    float moduleOutGain (int moduleIndex) const noexcept;
+
+    /** Aktueller Power-Zustand eines Kettenplatzes. */
+    bool isModuleEnabled (int moduleIndex) const noexcept;
+
 private:
     /** Laufzeitdaten eines Kettenplatzes (im .cpp definiert). */
     struct SlotState;

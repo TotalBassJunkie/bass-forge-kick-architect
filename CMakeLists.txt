@@ -82,6 +82,7 @@ set(BFKA_ENGINE_SOURCES
 set(BFKA_FX_SOURCES
     src/fx/FxFactory.cpp
     src/fx/FxChainProcessor.cpp
+    src/fx/FxParamBridge.cpp
     src/fx/modules/ConvolverModule.cpp
     src/fx/modules/DistortionModule.cpp
     src/fx/modules/DynamicEqModule.cpp

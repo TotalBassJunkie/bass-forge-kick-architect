@@ -25,7 +25,8 @@ namespace bfka
  * Audio-Pfad. Die Kick-Engine (P3) und das FX-Rack (P6) haengen sich spaeter
  * in `processBlock` bzw. `prepareToPlay` ein.
  */
-class PluginProcessor final : public juce::AudioProcessor
+class PluginProcessor final : public juce::AudioProcessor,
+                              private juce::AudioProcessorValueTreeState::Listener
 {
 public:
     PluginProcessor();
@@ -339,6 +340,26 @@ public:
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
+
+    // --- FX-Proxy-Bridge (K2) ----------------------------------------------
+    // Die Host-Parameter fx<S>_p<M> sind mit den Modulattributen verbunden:
+    // eingehende Automation setzt den DSP direkt, Aenderungen an Modul/UI
+    // schreiben den Proxy zurueck. Die Zuordnung steht in `FxParamBridge`.
+
+    /** APVTS-Listener; laeuft je nach Host auf Message- oder Audio-Thread. */
+    void parameterChanged (const juce::String& parameterID, float newValue) override;
+
+    /** Setzt einen Proxy-Wert (0...1) am Modul/Kettenplatz (ohne Zustand). */
+    void applyProxyValueToModule (int slot, int proxyIndex, float normalised);
+
+    /** Schreibt den aktuellen Modul-/Kettenwert eines Proxys in den APVTS. */
+    void syncProxyFromModule (int slot, int proxyIndex);
+
+    /** Schreibt alle Proxys aus der aktuellen Engine (Message-Thread). */
+    void syncProxiesFromChain();
+
+    /** Schutz gegen Rueckkopplung beim Zurueckschreiben in den APVTS. */
+    std::atomic<bool> proxySyncInProgress { false };
 
     /**
      * Baut `currentChain` aus `extraState` und schiebt sie in die Engine;

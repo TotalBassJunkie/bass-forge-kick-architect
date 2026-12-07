@@ -262,10 +262,13 @@ void KickAssembler::clearSlot (int slot, KickRenderer& renderer)
     if (! juce::isPositiveAndBelow (slot, KickState::kNumSlots))
         return;
 
+    // K1a: erst die Voice-Quellen loesen, dann den Puffer freigeben. Sonst
+    // haelt `SampleVoice::activeSource` kurz einen Zeiger auf freigegebenen
+    // Speicher (Use-After-Free im Audio-Thread).
+    renderer.clearSlot (slot);
+
     buffers[(size_t) slot].reset();
     envelopes[(size_t) slot] = {};
-
-    renderer.clearSlot (slot);
 }
 
 bool KickAssembler::applySlotSettings (int slot, const KickState& state, KickRenderer& renderer)

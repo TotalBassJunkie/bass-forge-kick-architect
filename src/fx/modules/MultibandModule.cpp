@@ -32,7 +32,8 @@ MultibandModule::MultibandModule()
 {
     descriptors = {
         { "depth",    "Depth",             0.0f,   100.0f,  50.0f,  "%"  },
-        { "time",     "Time",              0.0f,   100.0f,  50.0f,  "%"  },
+        // H21: Referenzwerte reichen bis 116,7; der Bereich deckt sie ab.
+        { "time",     "Time",              0.0f,   120.0f,  50.0f,  "%"  },
         { "x1",       "Low/Mid Crossover", 20.0f,  1000.0f, 120.0f, "Hz" },
         { "x2",       "Mid/High Crossover", 500.0f, 12000.0f, 2500.0f, "Hz" },
         { "gl",       "Low Gain",          -12.0f, 12.0f,   0.0f,   "dB" },

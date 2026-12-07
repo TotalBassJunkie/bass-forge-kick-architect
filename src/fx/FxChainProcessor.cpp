@@ -196,10 +196,14 @@ namespace
             if (value.isVoid())
                 continue;
 
-            if (! (value.isDouble() || value.isInt() || value.isInt64() || value.isBool()))
+            // H11: aus XML kommen Zahlen als String; ohne diesen Zweig fielen
+            // alle Preset-Skalare still auf den Modul-Default zurueck.
+            double parsed = 0.0;
+
+            if (! readFxNumber (value, parsed))
                 continue;
 
-            const auto engineering = (float) (double) value;
+            const auto engineering = (float) parsed;
             module.setParam ((int) i, juce::jlimit (desc.minValue, desc.maxValue, engineering));
         }
     }
@@ -564,6 +568,39 @@ void FxChainProcessor::setModuleOutGain (int moduleIndex, float newOutGain) noex
 
     if (auto* slot = slotList[(size_t) moduleIndex].get())
         slot->outGain.store (juce::jmax (0.0f, newOutGain), std::memory_order_relaxed);
+}
+
+float FxChainProcessor::moduleMix (int moduleIndex) const noexcept
+{
+    if (moduleIndex < 0 || moduleIndex >= (int) slotList.size())
+        return 0.0f;
+
+    if (auto* slot = slotList[(size_t) moduleIndex].get())
+        return slot->mix.load (std::memory_order_relaxed);
+
+    return 0.0f;
+}
+
+float FxChainProcessor::moduleOutGain (int moduleIndex) const noexcept
+{
+    if (moduleIndex < 0 || moduleIndex >= (int) slotList.size())
+        return 0.0f;
+
+    if (auto* slot = slotList[(size_t) moduleIndex].get())
+        return slot->outGain.load (std::memory_order_relaxed);
+
+    return 0.0f;
+}
+
+bool FxChainProcessor::isModuleEnabled (int moduleIndex) const noexcept
+{
+    if (moduleIndex < 0 || moduleIndex >= (int) slotList.size())
+        return false;
+
+    if (auto* slot = slotList[(size_t) moduleIndex].get())
+        return slot->enabled.load (std::memory_order_relaxed);
+
+    return false;
 }
 
 } // namespace bfka

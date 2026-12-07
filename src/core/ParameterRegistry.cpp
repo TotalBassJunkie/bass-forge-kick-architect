@@ -257,7 +257,10 @@ ParameterRegistry::ParameterRegistry()
             p.curve       = ParamCurve::percent;
             p.engMin      = 0.0f;
             p.engMax      = 100.0f;
-            p.engDefault  = 50.0f;
+
+            // Referenz-Leer-Muster (fx-param-bridge.md §3): p0...p11 = 0,
+            // p12 = MIX 100 %, p13 = OUT GAIN 1.0 (p = gain / 2).
+            p.engDefault = (i == 12) ? 100.0f : (i == 13 ? 50.0f : 0.0f);
             p.decimals    = 1;
             p.unit        = "%";
             params.push_back (std::move (p));

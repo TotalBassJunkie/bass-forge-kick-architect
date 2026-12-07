@@ -125,6 +125,39 @@ struct FxParamDesc
 };
 
 /**
+ * Liest einen Zahlenwert aus einem ValueTree-Attribut.
+ *
+ * Ein XML-Roundtrip legt Zahlen als String ab (H11); beide Formen sind
+ * gueltig. `false` bedeutet: kein brauchbarer Zahlenwert.
+ */
+inline bool readFxNumber (const juce::var& value, double& result) noexcept
+{
+    if (value.isDouble() || value.isInt() || value.isInt64() || value.isBool())
+    {
+        result = (double) value;
+        return true;
+    }
+
+    if (value.isString())
+    {
+        const auto text = value.toString().trim();
+
+        // `getDoubleValue()` liefert bei Unsinn still 0; deshalb erst die
+        // Zeichen pruefen, damit z. B. "abc" nicht als 0 durchgeht.
+        if (text.isEmpty() || ! text.containsOnly ("0123456789+-.eE"))
+            return false;
+
+        if (! text.containsAnyOf ("0123456789"))
+            return false;
+
+        result = text.getDoubleValue();
+        return true;
+    }
+
+    return false;
+}
+
+/**
  * Basisklasse aller Module.
  *
  * Lebenszyklus: Konstruktor -> `prepare()` -> beliebig oft `process()`/`reset()`
