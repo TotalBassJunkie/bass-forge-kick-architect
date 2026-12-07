@@ -117,6 +117,7 @@ void DynamicEqModule::prepare (double newSampleRate, int newMaxBlockSize)
 
     dryBuffer.setSize (maxChannels, maxBlockSize, false, true, true);
     workBuffer.setSize (maxChannels, maxBlockSize, false, true, true);
+    dryTapBuffer.setSize (maxChannels, maxBlockSize, false, true, true);
 
     // Eigene Kopie des externen Sidechains: die Engine reicht nur einen
     // Zeiger auf ihren Arbeitspuffer, und der wird zwischen zwei Modulen neu
@@ -171,6 +172,7 @@ void DynamicEqModule::reset()
 
     dryBuffer.clear();
     workBuffer.clear();
+    dryTapBuffer.clear();
     sidechainCopy.clear();
 
     sidechainBuffer.store (nullptr, std::memory_order_relaxed);
@@ -443,7 +445,8 @@ void DynamicEqModule::process (juce::AudioBuffer<float>& buffer)
     const double hpOneCoeff = onePoleCoefficient (hpFreq, sampleRate);
     const double lpOneCoeff = onePoleCoefficient (lpFreq, sampleRate);
 
-    // Trockenkopie des Originals
+    // Kopie des Originals (Durchreichen des unbearbeiteten Kanals in L/R-Modi).
+    // Der Trockenabgriff fuer Dry Mix / Delta liegt NACH HP/LP (dryTapBuffer).
     for (int ch = 0; ch < numChannels; ++ch)
         dryBuffer.copyFrom (ch, 0, buffer, ch, 0, numSamples);
 
@@ -579,6 +582,10 @@ void DynamicEqModule::process (juce::AudioBuffer<float>& buffer)
             samples[ch] = value;
         }
 
+        // Trockenabgriff nach den HP/LP-Eingangsfiltern (Spec 3.2).
+        for (int ch = 0; ch < maxChannels; ++ch)
+            dryTapBuffer.setSample (ch, n, (float) samples[ch]);
+
         // ---- W-Band-Detektor (stereo-gekoppelt, optional gefiltert) ------
         double detectorInput = 0.0;
 
@@ -654,7 +661,10 @@ void DynamicEqModule::process (juce::AudioBuffer<float>& buffer)
                 if (band.split != 0)
                     levelDb = dsp::gainToDb (band.follower.process (bandDetector));
 
-                dynamicDb = std::max (0.0, levelDb - band.thresholdDb) * (1.0 - 1.0 / band.ratio);
+                // Spec 3: ans W-Band gekoppelte Baender (split == 0) nutzen das W-Ratio.
+                const double effRatio = (band.split != 0) ? band.ratio : wideRatio;
+
+                dynamicDb = std::max (0.0, levelDb - band.thresholdDb) * (1.0 - 1.0 / effRatio);
 
                 if (band.dyn == 2 && levelDb < band.thresholdDb)
                     dynamicDb = band.heldDynamicDb;
@@ -757,9 +767,43 @@ void DynamicEqModule::process (juce::AudioBuffer<float>& buffer)
         left  *= outputGain * autoGain;
         right *= outputGain * autoGain;
 
-        const double drySampleL = (double) dryBuffer.getSample (0, n);
-        const double drySampleR = (numChannels > 1) ? (double) dryBuffer.getSample (1, n)
-                                                    : (double) dryBuffer.getSample (0, n);
+        // Trockensignal = Abgriff nach HP/LP, mit derselben Kanalrekonstruktion
+        // wie das Nasssignal (Spec 3.2: Dry/Delta tragen keine Anteile unter dem HP).
+        double drySampleL = (double) dryTapBuffer.getSample (0, n);
+        double drySampleR = (double) dryTapBuffer.getSample (1, n);
+
+        switch ((ChannelMode) channelMode)
+        {
+            case ChannelMode::mono:
+            {
+                // Original-Stereobild beibehalten (ohne HP/LP identisch zum Eingang);
+                // nur den durch HP/LP entfernten Mono-Anteil abziehen.
+                const double rawL = (double) dryBuffer.getSample (0, n);
+                const double rawR = (numChannels > 1) ? (double) dryBuffer.getSample (1, n)
+                                                      : rawL;
+                const double filterDelta = drySampleL - 0.5 * (rawL + rawR);
+                drySampleL = rawL + filterDelta;
+                drySampleR = rawR + filterDelta;
+                break;
+            }
+
+            case ChannelMode::sum:
+            case ChannelMode::diff:
+            {
+                const double mid  = drySampleL;
+                const double side = drySampleR;
+                drySampleL = mid + side;
+                drySampleR = mid - side;
+                break;
+            }
+
+            case ChannelMode::left:
+            case ChannelMode::right:
+            case ChannelMode::stereo:
+            case ChannelMode::dualMono:
+            default:
+                break;
+        }
 
         if (deltaOn)
         {

@@ -250,6 +250,8 @@ private:
 
     juce::AudioBuffer<float> dryBuffer;
     juce::AudioBuffer<float> workBuffer;
+    /** Trockensignal NACH HP/LP-Eingangsfiltern (Arbeitsbereich, vor Wide-/Band-Dynamik). */
+    juce::AudioBuffer<float> dryTapBuffer;
 
     double wideReductionDb = 0.0;
     double heldWideReductionDb = 0.0;

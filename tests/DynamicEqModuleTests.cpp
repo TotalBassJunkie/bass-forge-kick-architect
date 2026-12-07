@@ -275,6 +275,38 @@ TEST_CASE ("Dynamic EQ: verlinkte Baender folgen dem W-Band", "[fx][dyneq]")
     REQUIRE (loudGain < 10.0);
 }
 
+TEST_CASE ("Dynamic EQ: linked band follows W-Ratio", "[fx][dyneq]")
+{
+    // Audit N15 / Spec 3: ein Band mit split == 0 nutzt das W-Ratio, nicht sein eigenes.
+    const auto bandDynamicDb = [] (float wideRatio, float bandRatio)
+    {
+        auto module = makeModule();
+
+        setNeutralParams (*module);
+        setParamById (*module, "b1_active",  1.0f);
+        setParamById (*module, "b1_type",    1.0f);
+        setParamById (*module, "b1_freq",    1000.0f);
+        setParamById (*module, "b1_gain",    12.0f);
+        setParamById (*module, "b1_dyn",     1.0f);
+        setParamById (*module, "b1_split",   0.0f);   // verlinkt
+        setParamById (*module, "b1_thresh",  -40.0f);
+        setParamById (*module, "b1_ratio",   bandRatio);
+        setParamById (*module, "wideDyn",    1.0f);
+        setParamById (*module, "wideThresh", -60.0f);
+        setParamById (*module, "wideRatio",  wideRatio);
+
+        measureSineGainDb (*module, 1000.0, 0.5);
+        return (double) module->bandDynamicGainDb (0);
+    };
+
+    const double followsWide    = bandDynamicDb (20.0f, 2.0f);   // W-Ratio 20, Band-Ratio 2
+    const double referenceR20   = bandDynamicDb (20.0f, 20.0f);  // Referenz: beide 20
+    const double wideRatioLow   = bandDynamicDb (2.0f, 20.0f);   // W-Ratio 2, Band-Ratio 20
+
+    REQUIRE_THAT (followsWide, WithinAbs (referenceR20, 0.05));
+    REQUIRE (followsWide < wideRatioLow - 3.0);   // staerkere Absenkung als bei Ratio 2
+}
+
 // =========================================================================
 // Master-Funktionen
 // =========================================================================
@@ -310,6 +342,35 @@ TEST_CASE ("Dynamic EQ: Delta liefert die Differenz", "[fx][dyneq]")
     const double gain = measureSineGainDb (*module, 1000.0, 0.2);
 
     REQUIRE_THAT (gain, WithinAbs (20.0 * std::log10 (3.0), 1.5));
+}
+
+TEST_CASE ("Dynamic EQ: HP + dryMix 50", "[fx][dyneq]")
+{
+    // Audit N16 / Spec 3.2: der Trockenabgriff liegt nach HP/LP; unterhalb der
+    // HP-Frequenz darf auch der Dry-Pfad keine Tiefen durchlassen.
+    auto module = makeModule();
+
+    setNeutralParams (*module);
+    setParamById (*module, "hpActive", 1.0f);
+    setParamById (*module, "hpFreq",   100.0f);
+    setParamById (*module, "hpType",   1.0f);   // 12 dB/Okt
+    setParamById (*module, "dryMix",   50.0f);
+
+    // Mit altem Abgriff (vor HP) liefe die halbe 30-Hz-Sinus-Amplitude durch (~ -6 dB).
+    const double gainAt30 = measureSineGainDb (*module, 30.0, 0.5, 0.6, 0.6);
+    REQUIRE (gainAt30 < -15.0);
+
+    // Oberhalb der HP-Frequenz bleibt das Signal erhalten.
+    module->reset();
+    const double gainAt1k = measureSineGainDb (*module, 1000.0, 0.5);
+    REQUIRE (std::abs (gainAt1k) < 1.0);
+
+    // Delta (Dry - Wet) ohne aktive Baender: beide Pfade nach dem HP -> ~Stille.
+    module->reset();
+    setParamById (*module, "dryMix", 0.0f);
+    setParamById (*module, "delta",  1.0f);
+    const double deltaAt30 = measureSineGainDb (*module, 30.0, 0.5, 0.6, 0.6);
+    REQUIRE (deltaAt30 < -60.0);
 }
 
 TEST_CASE ("Dynamic EQ: Mono-Ziel summiert beide Kanaele", "[fx][dyneq]")
