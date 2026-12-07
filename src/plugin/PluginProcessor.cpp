@@ -48,6 +48,13 @@ PluginProcessor::PluginProcessor()
         for (int proxy = 0; proxy < FxParamBridge::kNumProxies; ++proxy)
             apvts.addParameterListener (FxParamBridge::parameterId (slot, proxy), this);
 
+    // N2: Host-Automation von Pitch/Stretch je Slot (nur Merker, siehe `parameterChanged()`).
+    for (int slot = 0; slot < KickState::kNumSlots; ++slot)
+    {
+        apvts.addParameterListener ("l" + juce::String (slot) + "_pitch", this);
+        apvts.addParameterListener ("l" + juce::String (slot) + "_stretch", this);
+    }
+
     // N2 (KEY TRACK): der Timer laeuft immer (Tick ist ohne KEY-TRACK-Slots fast leer),
     // damit auch Zustaende, die ein Host von einem anderen Thread einspielt, ihr
     // Aufwaermen bekommen. Ohne Message-Thread (anderer Aufrufer) holt es der AsyncUpdater nach.
@@ -69,6 +76,12 @@ PluginProcessor::~PluginProcessor()
     for (int slot = 0; slot < registry.numFxSlots(); ++slot)
         for (int proxy = 0; proxy < FxParamBridge::kNumProxies; ++proxy)
             apvts.removeParameterListener (FxParamBridge::parameterId (slot, proxy), this);
+
+    for (int slot = 0; slot < KickState::kNumSlots; ++slot)
+    {
+        apvts.removeParameterListener ("l" + juce::String (slot) + "_pitch", this);
+        apvts.removeParameterListener ("l" + juce::String (slot) + "_stretch", this);
+    }
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout PluginProcessor::createLayout()
@@ -648,6 +661,10 @@ void PluginProcessor::applySlotSettings (int slot)
     // K1a: Voice-Einstellungen werden live in den Audio-Thread geschrieben.
     ScopedAudioSuspend suspend (*this);
 
+    // Dieser Aufruf deckt eine ausstehende Automation des Slots ab (vor dem Lesen loeschen:
+    // ein spaeterer Wert setzt das Bit neu).
+    slotAutomationDirty.fetch_and (~((std::uint32_t) 1 << slot), std::memory_order_acq_rel);
+
     // Der Zustand traegt die Parameterwerte (APVTS ist die Wahrheit).
     const auto state = captureState();
     assembler.applySlotSettings (slot, state, renderer);
@@ -677,6 +694,9 @@ void PluginProcessor::applySlotSettingsLive (int slot)
 
     light.stretchMode() = (StretchMode) (int) extraState.getProperty ("stretchMode", 0);
 
+    // Die UI fuehrt diesen Slot gerade: kein zusaetzlicher Automations-Durchlauf.
+    slotAutomationDirty.fetch_and (~((std::uint32_t) 1 << slot), std::memory_order_acq_rel);
+
     ScopedAudioSuspend suspend (*this);
     assembler.applySlotSettings (slot, light, renderer, false);
 }
@@ -684,6 +704,8 @@ void PluginProcessor::applySlotSettingsLive (int slot)
 void PluginProcessor::applyAllSlotSettings()
 {
     ScopedAudioSuspend suspend (*this);
+
+    slotAutomationDirty.store (0, std::memory_order_release);
 
     const auto state = captureState();
 
@@ -1051,6 +1073,8 @@ void PluginProcessor::keyTrackTick()
         if (keyTrackDirty.exchange (false, std::memory_order_acq_rel))
             rebuildKeyTrackPlans (true);
 
+        consumeSlotAutomation();
+
         renderer.keyTrackHandoff().collect();
 
         if (keyTrackMask.load (std::memory_order_relaxed) == 0)
@@ -1082,6 +1106,53 @@ void PluginProcessor::keyTrackTick()
     catch (...)
     {
         log::w ("keyTrackTick: unbekannte Ausnahme");
+    }
+}
+
+void PluginProcessor::consumeSlotAutomation()
+{
+    // ~150 ms (5 Ticks bei 30 Hz) ohne neuen Wert -> anwenden; spaetestens nach ~500 ms
+    // auch mitten in einer laufenden Fahrt, damit lange Automationsspuren nachgefuehrt werden.
+    constexpr int kStableTicks = 5;
+    constexpr int kMaxTicks    = 15;
+
+    const auto dirty = slotAutomationDirty.load (std::memory_order_acquire);
+
+    for (int slot = 0; slot < KickState::kNumSlots; ++slot)
+    {
+        auto& st = slotAutomationState[(size_t) slot];
+
+        if ((dirty & ((std::uint32_t) 1 << slot)) == 0)
+        {
+            st = SlotAutomationDebounce {};
+            continue;
+        }
+
+        const auto seq = slotAutomationSeq[(size_t) slot].load (std::memory_order_relaxed);
+
+        if (! st.pending)
+        {
+            st = SlotAutomationDebounce {};
+            st.pending = true;
+            st.seenSeq = seq;
+        }
+        else if (seq != st.seenSeq)
+        {
+            st.seenSeq = seq;
+            st.stable  = 0;
+            ++st.waited;
+        }
+        else
+        {
+            ++st.stable;
+            ++st.waited;
+        }
+
+        if (st.stable >= kStableTicks || st.waited >= kMaxTicks)
+        {
+            st = SlotAutomationDebounce {};
+            applySlotSettings (slot);   // loescht das Bit; baut den KEY-TRACK-Plan neu
+        }
     }
 }
 
@@ -1446,6 +1517,30 @@ KickState PluginProcessor::captureState() const
 // ---------------------------------------------------------------------------
 void PluginProcessor::parameterChanged (const juce::String& parameterID, float newValue)
 {
+    // Slot-Automation `l<N>_pitch` / `l<N>_stretch`: nur Merker setzen (Audio-Thread-tauglich,
+    // keine Allokation, keine Arbeit); der Timer entprellt und wendet an.
+    if (parameterID.length() >= 8 && parameterID[0] == 'l')
+    {
+        int pos  = 1;
+        int slot = 0;
+
+        while (pos < parameterID.length() && parameterID[pos] >= '0' && parameterID[pos] <= '9')
+        {
+            slot = slot * 10 + (int) (parameterID[pos] - '0');
+            ++pos;
+        }
+
+        if (pos > 1 && pos < parameterID.length() && parameterID[pos] == '_'
+            && juce::isPositiveAndBelow (slot, KickState::kNumSlots)
+            && (parameterID.endsWith ("_pitch") || parameterID.endsWith ("_stretch")))
+        {
+            slotAutomationSeq[(size_t) slot].fetch_add (1, std::memory_order_relaxed);
+            slotAutomationDirty.fetch_or ((std::uint32_t) 1 << slot, std::memory_order_acq_rel);
+        }
+
+        return;
+    }
+
     // Nur `fx<S>_p<M>`. Der Listener kann je nach Host auch auf dem
     // Audio-Thread laufen: hier wird deshalb nicht allokiert und kein Zustand
     // angefasst, nur der DSP-Parameter gesetzt.
@@ -1598,6 +1693,9 @@ void PluginProcessor::applyState (const KickState& state)
     for (size_t i = 0; i < all.size(); ++i)
         if (auto* p = apvts.getParameter (all[i].id))
             p->setValueNotifyingHost (state.values()[i]);
+
+    // Die Parameter oben haben die Automations-Merker gesetzt; der Umbau unten deckt sie ab.
+    slotAutomationDirty.store (0, std::memory_order_release);
 
     // Der komplette Zustand inklusive `<FxChain>`; danach die Engine bauen.
     extraState = state.toValueTree();

@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "core/KickState.h"
+#include "core/ParameterRegistry.h"
 #include "engine/KeyTrackHandoff.h"
 #include "engine/KeyTracker.h"
 #include "plugin/PluginProcessor.h"
@@ -706,4 +707,163 @@ TEST_CASE ("KeyTrack Phase 2 F1/F2: Zustand aus einem fremden Thread - Timer bau
     REQUIRE (proc.getKeyTrackMask() == (1u << 1));
     REQUIRE (proc.getKeyTrackPlan (1) != nullptr);
     REQUIRE (proc.getKeyTrackPlan (1)->entries.size() == 12);
+}
+
+// ---------------------------------------------------------------------------
+// Host-Automation von Pitch/Stretch (Listener -> Merker -> entprellter Timer-Durchlauf)
+// ---------------------------------------------------------------------------
+namespace
+{
+    /** Schreibt einen Parameter in Nutzereinheiten auf einem fremden Thread (wie ein Host-Worker). */
+    void automateFromThread (PluginProcessor& proc, const juce::String& id, float engineeringValue)
+    {
+        const auto* desc = ParameterRegistry::get().find (id);
+        REQUIRE (desc != nullptr);
+        auto* parameter = proc.parameters().getParameter (id);
+        REQUIRE (parameter != nullptr);
+
+        const auto normalised = desc->toNormalised (engineeringValue);
+        std::thread ([parameter, normalised] { parameter->setValueNotifyingHost (normalised); }).join();
+    }
+
+    void pumpTicks (PluginProcessor& proc, int ticks)
+    {
+        for (int i = 0; i < ticks; ++i)
+            proc.keyTrackTick();
+    }
+}
+
+TEST_CASE ("KeyTrack Automation: lN_pitch am KEY-TRACK-Slot baut den Plan nach der Beruhigungszeit neu",
+           "[keytrack][live][automation]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 512);
+    setUpTrackedC (proc, 1);
+    proc.flushKeyTrackWarmup();
+
+    const auto* planBefore = proc.getKeyTrackPlan (1);
+    REQUIRE (planBefore != nullptr);
+    REQUIRE (planBefore->entries.size() == 12);
+
+    for (const auto& entry : planBefore->entries)
+        REQUIRE_THAT (entry.effectivePitch - (double) entry.offset, WithinAbs (0.0, 1.0e-6));
+
+    // Automation von einem fremden Thread: noch keine Arbeit, nur ein Merker.
+    const auto captureBefore = proc.getCaptureStateCount();
+    automateFromThread (proc, "l1_pitch", 5.0f);
+    REQUIRE (proc.getCaptureStateCount() == captureBefore);
+
+    // Innerhalb der Beruhigungszeit (5 Ticks) bleibt der Plan unveraendert.
+    pumpTicks (proc, 5);
+    REQUIRE (proc.getCaptureStateCount() == captureBefore);
+
+    for (const auto& entry : proc.getKeyTrackPlan (1)->entries)
+        REQUIRE_THAT (entry.effectivePitch - (double) entry.offset, WithinAbs (0.0, 1.0e-6));
+
+    // Danach: ein Durchlauf (ein captureState), Plan zum neuen Nutzer-Pitch, Aufwaermen laeuft.
+    pumpTicks (proc, 3);
+    REQUIRE (proc.getCaptureStateCount() == captureBefore + 1);
+    REQUIRE_THAT (proc.getSlotVoiceSettings (1).pitchSemitones, WithinAbs (5.0, 0.01));
+
+    proc.flushKeyTrackWarmup();
+    const auto* plan = proc.getKeyTrackPlan (1);
+    REQUIRE (plan != nullptr);
+    REQUIRE (plan->entries.size() == 12);
+
+    for (const auto& entry : plan->entries)
+        REQUIRE_THAT (entry.effectivePitch - (double) entry.offset, WithinAbs (5.0, 0.01));
+
+    // Ohne weitere Aenderung kein weiterer Durchlauf.
+    pumpTicks (proc, 30);
+    REQUIRE (proc.getCaptureStateCount() == captureBefore + 1);
+}
+
+TEST_CASE ("KeyTrack Automation: lN_stretch am KEY-TRACK-Slot wird nachgefuehrt",
+           "[keytrack][live][automation]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 512);
+    setUpTrackedC (proc, 1);
+    proc.flushKeyTrackWarmup();
+
+    automateFromThread (proc, "l1_stretch", 1.5f);
+    pumpTicks (proc, 8);
+    proc.flushKeyTrackWarmup();
+
+    const auto* plan = proc.getKeyTrackPlan (1);
+    REQUIRE (plan != nullptr);
+    REQUIRE (plan->entries.size() == 12);
+    REQUIRE_FALSE (plan->rawFallback);
+
+    for (const auto& entry : plan->entries)
+    {
+        REQUIRE (entry.data != nullptr);   // Stretch != 1: jeder Eintrag ist ein WSOLA-Puffer
+        REQUIRE (entry.data->buffer.getNumSamples() > 0);
+    }
+
+    REQUIRE_THAT (proc.getSlotVoiceSettings (1).stretchFactor, WithinAbs (1.5, 0.01));
+}
+
+TEST_CASE ("KeyTrack Automation: Dauerfahrt innerhalb der Beruhigungszeit rendert nicht je Tick",
+           "[keytrack][live][automation]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 512);
+
+    // Untrackter KEEP-PITCH-Slot: applySlotSettings rendert genau ein Mal (WSOLA).
+    setUpTrackedC (proc, 0, false);
+    REQUIRE (proc.getSlotPreRenderKey (0) == nullptr);
+
+    const auto rendersBefore  = proc.getPreRenderRenderCount();
+    const auto captureBefore  = proc.getCaptureStateCount();
+
+    // Neuer Wert in jedem Tick (10 Ticks): nie 5 ruhige Ticks, nie 15 Ticks Wartezeit.
+    for (int i = 1; i <= 10; ++i)
+    {
+        automateFromThread (proc, "l0_pitch", 0.5f * (float) i);
+        proc.keyTrackTick();
+    }
+
+    REQUIRE (proc.getPreRenderRenderCount() == rendersBefore);
+    REQUIRE (proc.getCaptureStateCount() == captureBefore);
+    REQUIRE (proc.getSlotPreRenderKey (0) == nullptr);
+
+    // Ruhe: genau ein Durchlauf mit dem Endwert, genau ein Rendering.
+    pumpTicks (proc, 20);
+
+    REQUIRE (proc.getPreRenderRenderCount() == rendersBefore + 1);
+    REQUIRE (proc.getCaptureStateCount() == captureBefore + 1);
+
+    const auto* key = proc.getSlotPreRenderKey (0);
+    REQUIRE (key != nullptr);
+    REQUIRE_THAT (key->pitchSemitones, WithinAbs (5.0, 0.01));
+    REQUIRE_THAT (proc.getSlotVoiceSettings (0).pitchSemitones, WithinAbs (5.0, 0.01));
+}
+
+TEST_CASE ("KeyTrack Automation: eine endlose Fahrt wird spaetestens nach der Maximalwartezeit angewendet",
+           "[keytrack][live][automation]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 512);
+    setUpTrackedC (proc, 0, false);
+
+    const auto captureBefore = proc.getCaptureStateCount();
+
+    for (int i = 1; i <= 40; ++i)
+    {
+        automateFromThread (proc, "l0_pitch", 0.1f * (float) i);
+        proc.keyTrackTick();
+    }
+
+    const auto applied = proc.getCaptureStateCount() - captureBefore;
+    REQUIRE (applied >= 1);
+    REQUIRE (applied <= 3);   // ~alle 15 Ticks, nicht je Tick
 }

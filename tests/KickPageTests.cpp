@@ -853,3 +853,55 @@ TEST_CASE ("KICK-Seite: Reglerzug schreibt den vollen Zustand einmal und ist ein
     CHECK (proc.undo());
     CHECK_FALSE (proc.canUndo());
 }
+
+// Der Automations-Listener darf einen SlotCard-Zug nicht doppeln: Zugende rendert einmal,
+// danach loest der Timer (keyTrackTick) keinen zweiten Durchlauf aus.
+TEST_CASE ("KICK-Seite: Automations-Listener loest nach einem Reglerzug keinen zweiten Durchlauf aus",
+           "[ui][kickpage]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 128);
+
+    juce::String error;
+    REQUIRE (proc.setSlotSample (0, writeTestSample ("kick-drag-auto.wav", 0.5), error));
+
+    KickPage page (proc);
+    page.syncFromProcessor();
+
+    auto* card = page.getSlotCard (0);
+    REQUIRE (card != nullptr);
+    auto* pitchSlider = dynamic_cast<juce::Slider*> (card->findChildWithID ("l0_pitch"));
+    REQUIRE (pitchSlider != nullptr);
+    const auto* pitchDesc = ParameterRegistry::get().find ("l0_pitch");
+    REQUIRE (pitchDesc != nullptr);
+
+    const auto rendersAtStart = proc.getPreRenderRenderCount();
+
+    pitchSlider->onDragStart();
+
+    for (int i = 1; i <= 40; ++i)
+    {
+        pitchSlider->setValue ((double) pitchDesc->toNormalised (7.0f * (float) i / 40.0f),
+                               juce::sendNotificationSync);
+        proc.keyTrackTick();   // Timer laeuft waehrend des Zugs mit
+    }
+
+    for (int i = 0; i < 10; ++i)
+        proc.keyTrackTick();
+
+    CHECK (proc.getPreRenderRenderCount() == rendersAtStart);   // im Zug nichts gerendert
+
+    pitchSlider->onDragEnd();
+    CHECK (proc.getPreRenderRenderCount() == rendersAtStart + 1);
+
+    // Nach dem Zug: Timer-Ticks sehen keine ausstehende Automation mehr.
+    const auto captureAfterDrag = proc.getCaptureStateCount();
+
+    for (int i = 0; i < 30; ++i)
+        proc.keyTrackTick();
+
+    CHECK (proc.getPreRenderRenderCount() == rendersAtStart + 1);
+    CHECK (proc.getCaptureStateCount() == captureAfterDrag);
+}

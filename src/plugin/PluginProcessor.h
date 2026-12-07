@@ -520,6 +520,13 @@ private:
      */
     void rebuildKeyTrackPlans (bool forceAll, const KickState* knownState = nullptr);
 
+    /**
+     * Host-Automation von `lN_pitch` / `lN_stretch` (Timer, Message-Thread): wendet
+     * jeden betroffenen Slot nach einer Beruhigungszeit genau einmal per
+     * `applySlotSettings()` an (Voice, Vorab-Rendering, KEY-TRACK-Plan).
+     */
+    void consumeSlotAutomation();
+
     /** true auf dem Message-Thread (oder ohne MessageManager: Offline/Tests). */
     static bool isKeyTrackThread() noexcept;
 
@@ -605,6 +612,25 @@ private:
      * einem Worker): der Timer baut die Plaene dann auf dem Message-Thread neu.
      */
     std::atomic<bool> keyTrackDirty { false };
+
+    /**
+     * Host-Automation von Pitch/Stretch eines Slots: `parameterChanged()` (auch Audio-Thread)
+     * setzt nur das Bit und zaehlt `slotAutomationSeq`; der Timer entprellt und wendet an.
+     * `applySlotSettings()` / `applySlotSettingsLive()` / `applyState()` loeschen die Bits
+     * (UI-Zuege wenden selbst an und sollen keinen zweiten Durchlauf ausloesen).
+     */
+    std::atomic<std::uint32_t> slotAutomationDirty { 0 };
+    std::array<std::atomic<std::uint32_t>, (size_t) KickState::kNumSlots> slotAutomationSeq {};
+
+    struct SlotAutomationDebounce
+    {
+        bool          pending  = false;
+        std::uint32_t seenSeq  = 0;
+        int           stable   = 0;   ///< Ticks ohne neuen Wert
+        int           waited   = 0;   ///< Ticks seit der ersten ausstehenden Aenderung
+    };
+
+    std::array<SlotAutomationDebounce, (size_t) KickState::kNumSlots> slotAutomationState;   ///< nur Message-Thread
 
     /** Offene Note, deren fehlende Offsets noch nachzurendern sind (Message-Thread, -1 = keine). */
     int keyPendingNote = -1;
