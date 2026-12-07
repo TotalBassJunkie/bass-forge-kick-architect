@@ -45,6 +45,9 @@ public:
     static int       toIndex (MidiMode mode) noexcept;
     static juce::String nameFor (MidiMode mode);
 
+    /** Modus aus dem normalisierten Parameterwert 0..1 (gerundet, NaN-fest). */
+    static MidiMode fromNormalised (float normalised) noexcept;
+
     /** Text aus dem Zustand ("midi_mode" ist ein Index 0..3). */
     static MidiMode fromState (const KickState& state);
 

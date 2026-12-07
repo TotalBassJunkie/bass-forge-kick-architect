@@ -173,7 +173,7 @@ void DynamicEqModule::reset()
     workBuffer.clear();
     sidechainCopy.clear();
 
-    sidechainBuffer = nullptr;
+    sidechainBuffer.store (nullptr, std::memory_order_relaxed);
     usingExternalSidechain.store (false, std::memory_order_relaxed);
     lastSidechainMode.store (0, std::memory_order_relaxed);
 
@@ -390,27 +390,29 @@ void DynamicEqModule::process (juce::AudioBuffer<float>& buffer)
     // Modus 1 = EXT SC. Ohne anliegenden Bus faellt das Modul auf den
     // internen, flachen Detektor zurueck (Modus 2) — so bleibt der Klang
     // definiert, wenn der Host den zweiten Eingang nicht versorgt.
+    const auto* const scSource = sidechainBuffer.load (std::memory_order_relaxed);
+
     const bool externalUsable = (sidechainMode == 1)
-                                && sidechainBuffer != nullptr
-                                && sidechainBuffer->getNumChannels() > 0
-                                && sidechainBuffer->getNumSamples() >= numSamples;
+                                && scSource != nullptr
+                                && scSource->getNumChannels() > 0
+                                && scSource->getNumSamples() >= numSamples;
 
     const bool external = externalUsable;
 
     if (external)
     {
-        const auto scChannels = juce::jmin (maxChannels, sidechainBuffer->getNumChannels());
+        const auto scChannels = juce::jmin (maxChannels, scSource->getNumChannels());
 
         for (int ch = 0; ch < scChannels; ++ch)
-            sidechainCopy.copyFrom (ch, 0, *sidechainBuffer, ch, 0, numSamples);
+            sidechainCopy.copyFrom (ch, 0, *scSource, ch, 0, numSamples);
 
         // Mono-Sidechain auf beide Kanaele spiegeln, damit die Detektoren
         // stereo gleich reagieren.
         if (scChannels == 1)
-            sidechainCopy.copyFrom (1, 0, *sidechainBuffer, 0, 0, numSamples);
+            sidechainCopy.copyFrom (1, 0, *scSource, 0, 0, numSamples);
     }
 
-    sidechainBuffer          = nullptr;
+    sidechainBuffer.store (nullptr, std::memory_order_relaxed);
     lastSidechainMode.store (external ? 1 : (sidechainMode == 0 ? 0 : 2), std::memory_order_relaxed);
     usingExternalSidechain.store (external, std::memory_order_relaxed);
 

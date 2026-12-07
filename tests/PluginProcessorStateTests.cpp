@@ -373,6 +373,89 @@ TEST_CASE ("Prozessor M14: All-Notes-Off stoppt den Kick am Sample-Offset", "[st
 }
 
 // ---------------------------------------------------------------------------
+// Audit N2: MIDI-Modi sind im processBlock verdrahtet
+// ---------------------------------------------------------------------------
+TEST_CASE ("Prozessor N2: SINGLE loest bei gehaltener Note nicht aus, POLY schon", "[state][plugin][audit]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 512);
+
+    juce::String error;
+    REQUIRE (proc.setSlotSample (0, writeConstantSample ("n2-const.wav", 0.5f), error));
+
+    const auto runBlock = [&proc] (juce::MidiBuffer& midi)
+    {
+        juce::AudioBuffer<float> buffer (2, 512);
+        buffer.clear();
+        proc.processBlock (buffer, midi);
+        return firstNonSilentSample (buffer);
+    };
+
+    // Kick ausklingen lassen (Beat 0.4 s = 19200 Samples ~ 38 Bloecke).
+    const auto letRingOut = [&runBlock]
+    {
+        for (int i = 0; i < 80; ++i)
+        {
+            juce::MidiBuffer none;
+            runBlock (none);
+        }
+    };
+
+    // POLY (Standard): zweite Note-On bei gehaltener erster loest aus.
+    {
+        juce::MidiBuffer first;
+        first.addEvent (juce::MidiMessage::noteOn (1, 36, (juce::uint8) 100), 0);
+        REQUIRE (runBlock (first) == 0);
+        letRingOut();
+
+        juce::MidiBuffer second;
+        second.addEvent (juce::MidiMessage::noteOn (1, 38, (juce::uint8) 100), 0);
+        REQUIRE (runBlock (second) == 0);
+
+        juce::MidiBuffer off;
+        off.addEvent (juce::MidiMessage::allNotesOff (1), 0);
+        runBlock (off);
+    }
+
+    // SINGLE (Index 3 -> normalisiert 1.0).
+    auto* mode = proc.parameters().getParameter ("midi_mode");
+    REQUIRE (mode != nullptr);
+    mode->setValueNotifyingHost (1.0f);
+
+    juce::MidiBuffer first;
+    first.addEvent (juce::MidiMessage::noteOn (1, 36, (juce::uint8) 100), 0);
+    REQUIRE (runBlock (first) == 0);
+    letRingOut();
+
+    // Note 36 wird noch gehalten: die zweite Note-On loest nicht aus.
+    juce::MidiBuffer second;
+    second.addEvent (juce::MidiMessage::noteOn (1, 38, (juce::uint8) 100), 0);
+    REQUIRE (runBlock (second) < 0);
+
+    // Beide loslassen: die naechste Note loest wieder aus.
+    juce::MidiBuffer offs;
+    offs.addEvent (juce::MidiMessage::noteOff (1, 36), 0);
+    offs.addEvent (juce::MidiMessage::noteOff (1, 38), 1);
+    runBlock (offs);
+
+    juce::MidiBuffer third;
+    third.addEvent (juce::MidiMessage::noteOn (1, 40, (juce::uint8) 100), 0);
+    REQUIRE (runBlock (third) == 0);
+
+    // All-Notes-Off setzt den Halte-Zustand zurueck.
+    letRingOut();
+    juce::MidiBuffer panic;
+    panic.addEvent (juce::MidiMessage::allNotesOff (1), 0);
+    runBlock (panic);
+
+    juce::MidiBuffer fourth;
+    fourth.addEvent (juce::MidiMessage::noteOn (1, 41, (juce::uint8) 100), 0);
+    REQUIRE (runBlock (fourth) == 0);
+}
+
+// ---------------------------------------------------------------------------
 // Audit M16: prepareToPlay ohne Dateisystem-Zugriff / ohne Host-Meldung bei
 // unveraenderter Latenz
 // ---------------------------------------------------------------------------

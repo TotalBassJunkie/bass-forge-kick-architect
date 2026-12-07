@@ -117,3 +117,47 @@ TEST_CASE ("Analyse-Job: Destruktor bricht ab", "[library][job]")
             job.start (makeTasks (50, "dtor-"));
         }());
 }
+
+// Audit N10: haengender Analyser blockiert den Destruktor nicht unbegrenzt
+TEST_CASE ("Analyse-Job N10: Destruktor-Zeit ist bei haengendem Analyser begrenzt", "[library][job][audit]")
+{
+    const auto started = juce::Time::getMillisecondCounterHiRes();
+
+    {
+        // Ignoriert das Abbruch-Signal und haengt 4 s (wie ein NAS-Lesezugriff).
+        AnalysisJob job ([] (const AnalysisTask&)
+        {
+            juce::Thread::sleep (4000);
+            return SampleAnalysis {};
+        });
+
+        job.start (makeTasks (3, "hang-"));
+        juce::Thread::sleep (50);   // Worker ist im Analyser
+    }
+
+    const auto elapsed = juce::Time::getMillisecondCounterHiRes() - started;
+
+    REQUIRE (elapsed < 3000.0);
+    REQUIRE (elapsed >= (double) AnalysisJob::kDestructorWaitMs - 100.0);
+}
+
+TEST_CASE ("Analyse-Job N10: Abbruch-Flag erreicht den Analyser", "[library][job][audit]")
+{
+    const auto started = juce::Time::getMillisecondCounterHiRes();
+
+    {
+        AnalysisJob job ([] (const AnalysisTask&, const std::atomic<bool>& shouldAbort)
+        {
+            for (int i = 0; i < 400 && ! shouldAbort.load(); ++i)
+                juce::Thread::sleep (10);
+
+            return SampleAnalysis {};
+        });
+
+        job.start (makeTasks (3, "abort-"));
+        juce::Thread::sleep (50);
+    }
+
+    // Wartet nicht die vollen 4 s: der Analyser bricht auf das Flag hin ab.
+    REQUIRE (juce::Time::getMillisecondCounterHiRes() - started < 1000.0);
+}

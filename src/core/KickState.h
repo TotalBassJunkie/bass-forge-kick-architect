@@ -49,6 +49,28 @@ struct FxModuleState
     juce::ValueTree data;   ///< modulspezifische Parameter und Kurven
 };
 
+/**
+ * Gemeinsame Fabrik fuer neue Kettenplaetze mit Werkswerten (N22).
+ *
+ * `data`-Semantik: Standard ist ein **ungueltiger** ValueTree, also "Modul-
+ * Defaults gelten" (so legt es die FX-Seite an). `withData = true` liefert einen
+ * leeren `Module`-Baum, in den der Aufrufer Attribute schreiben will (Demo-Kette).
+ * Ansonsten sind beide Varianten identisch.
+ */
+inline FxModuleState makeDefaultSlot (const juce::String& type, bool withData = false)
+{
+    FxModuleState state;
+    state.type    = type;
+    state.enabled = true;
+    state.mix     = 1.0f;
+    state.outGain = 1.0f;
+
+    if (withData)
+        state.data = juce::ValueTree (juce::Identifier ("Module"));
+
+    return state;
+}
+
 /** Die FX-Kette in Reihenfolge. */
 struct FxChain
 {

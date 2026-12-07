@@ -45,18 +45,30 @@ OfflineRenderResult OfflineRenderer::render (KickRenderer& renderer,
 
     juce::AudioBuffer<float> scratch (2, blockSize);
 
+    // N1: Die Kette verzoegert ihr Signal um `latency` Samples; die DAW gleicht
+    // das per PDC aus. Damit der Export zeitgleich mit dem Host-Rendering liegt,
+    // wird um die Latenz laenger gerechnet und der Vorlauf verworfen.
+    const int latency = juce::jmax (0, fxChain.totalLatencySamples());
+    const int processSamples = totalSamples + latency;
+
     renderer.noteOn();
 
-    for (int pos = 0; pos < totalSamples; pos += blockSize)
+    for (int pos = 0; pos < processSamples; pos += blockSize)
     {
-        const int n = juce::jmin (blockSize, totalSamples - pos);
+        const int n = juce::jmin (blockSize, processSamples - pos);
 
         scratch.clear();
         renderer.renderNextBlock (scratch, 0, n);
         fxChain.process (scratch);
 
-        for (int ch = 0; ch < 2; ++ch)
-            result.buffer.copyFrom (ch, pos, scratch, ch, 0, n);
+        // Ausgabeposition = Rechenposition - Latenz; der Vorlauf entfaellt.
+        const int skip     = juce::jmax (0, latency - pos);
+        const int outStart = pos + skip - latency;
+        const int count    = n - skip;
+
+        if (count > 0)
+            for (int ch = 0; ch < 2; ++ch)
+                result.buffer.copyFrom (ch, outStart, scratch, ch, skip, count);
     }
 
     // Der Renderer wird gestoppt, die Kette bleibt unangetastet.

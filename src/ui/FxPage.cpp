@@ -145,10 +145,17 @@ void FxPage::applyChainToProcessor (bool deferCardRebuild, int slotToSelect)
 {
     // Add/Remove/Move/Preset aendern die Modulinstanzen: der Audio-Thread darf
     // waehrend des Rebuilds nicht verarbeiten.
+    //
+    // N23: Eine Strukturaktion ist genau ein Undo-Schritt. `beginStateEdit`
+    // sichert den Zustand VOR dem Setzen der neuen Kette.
+    proc.beginStateEdit ("FX-Kette aendern");
+
     {
         ScopedAudioSuspend suspend (proc);
         proc.setFxChain (model.chain());
     }
+
+    proc.endStateEdit();
 
     if (deferCardRebuild)
     {
@@ -226,6 +233,9 @@ void FxPage::addModule (FxType type)
     {
         if (model.isLocked())
             setStatus ("Kette ist gesperrt - erst LOCK loesen.", true);
+        else if (model.size() >= FxChainProcessor::kAutomatedModules)
+            setStatus ("Maximal " + juce::String (FxChainProcessor::kAutomatedModules)
+                           + " Module pro Kette.", true);
 
         return;
     }
@@ -263,6 +273,7 @@ void FxPage::setStatus (const juce::String& text, bool isError)
 {
     statusText     = text;
     statusIsError  = isError;
+    statusSetMs    = juce::Time::getMillisecondCounterHiRes();
 
     repaint (statusArea);
 }
@@ -855,6 +866,15 @@ void FxPage::runTimerTick (bool ignoreVisibility)
         return;
 
     ++refreshTicks;
+
+    // N23: Meldungen verschwinden wieder (Muster KickPage).
+    if (statusText.isNotEmpty()
+        && juce::Time::getMillisecondCounterHiRes() - statusSetMs > kStatusTimeoutMs)
+    {
+        statusText.clear();
+        statusIsError = false;
+        repaint (statusArea);
+    }
 
     for (auto& card : cards)
         card->refresh();

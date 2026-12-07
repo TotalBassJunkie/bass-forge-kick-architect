@@ -326,3 +326,52 @@ TEST_CASE ("FX-Seite: loopEnabled + Timer-Tick -> Trigger-Zaehler steigt (M19)",
     page.runTimerTick (true);
     REQUIRE (page.loopTriggerCount() == 1);
 }
+
+// Audit N23: Strukturaktion = ein Undo-Schritt; Statusmeldung laeuft ab
+TEST_CASE ("N23: FX-Strukturaktion ist ein Undo-Schritt, Status laeuft ab", "[ui][editor][audit]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 128);
+
+    FxChain chain;
+    chain.modules.push_back (makeModule ("eq"));
+    proc.setFxChain (chain);
+
+    FxPage page (proc);
+    renderOnce (page, 1000, 620);
+
+    REQUIRE_FALSE (proc.canUndo());
+
+    // Duplizieren (CP) aendert die Struktur: genau ein Undo-Schritt.
+    auto* duplicate = findButton (page, "CP");
+    REQUIRE (duplicate != nullptr);
+    duplicate->onClick();
+    pumpMessages();
+
+    REQUIRE (proc.getFxChain().modules.size() == 2);
+    REQUIRE (proc.canUndo());
+
+    REQUIRE (proc.undo());
+    REQUIRE (proc.getFxChain().modules.size() == 1);
+    REQUIRE_FALSE (proc.canUndo());
+
+    // Status: ein Klick auf LOCK setzt eine Meldung, die nach dem Timeout
+    // vom Timer entfernt wird.
+    auto* lock = findButton (page, "LOCK");
+
+    if (lock == nullptr)
+        lock = findButton (page, "LOCKED");
+
+    REQUIRE (lock != nullptr);
+    lock->onClick();
+    REQUIRE (page.statusMessage().isNotEmpty());
+
+    page.runTimerTick (true);
+    REQUIRE (page.statusMessage().isNotEmpty());
+
+    page.backdateStatusForTesting (FxPage::kStatusTimeoutMs + 100.0);
+    page.runTimerTick (true);
+    REQUIRE (page.statusMessage().isEmpty());
+}

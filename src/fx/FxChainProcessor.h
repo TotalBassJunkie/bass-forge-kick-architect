@@ -62,6 +62,19 @@ public:
     /** Das Rack ist stereo; mehr Kanaele werden unveraendert durchgereicht. */
     static constexpr int kMaxChannels = 2;
 
+    /**
+     * N19/O10: Obergrenze der Modulzahl in der Engine (Schutz vor Speicher-/CPU-
+     * Ausreissern aus kaputten Presets). Darueber hinaus gehende Plaetze
+     * werden von `setChain()` mit Warnung ignoriert.
+     */
+    static constexpr int kMaxModules = 32;
+
+    /**
+     * N19/O10: So viele Plaetze haben Host-Proxy-Parameter (`fx0..fx7`,
+     * `ParameterRegistry::numFxSlots()`); die FX-Seite laesst nicht mehr zu.
+     */
+    static constexpr int kAutomatedModules = 8;
+
     /** Obergrenze des Display-Fensters in Samples. */
     static constexpr int kMaxDisplaySamples = 512;
 

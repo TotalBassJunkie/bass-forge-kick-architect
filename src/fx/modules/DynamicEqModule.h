@@ -90,7 +90,7 @@ public:
      */
     void setSidechainBuffer (const juce::AudioBuffer<float>* sidechain) noexcept override
     {
-        sidechainBuffer = sidechain;
+        sidechainBuffer.store (sidechain, std::memory_order_relaxed);
     }
 
     bool acceptsExternalSidechain() const noexcept override { return true; }
@@ -233,8 +233,12 @@ private:
     dsp::Biquad sidechainHighPass;
     dsp::EnvelopeFollower wideFollower;
 
-    /** Detektor-Block des externen Sidechains (nur gueltig waehrend `process()`). */
-    const juce::AudioBuffer<float>* sidechainBuffer = nullptr;
+    /**
+     * Detektor-Block des externen Sidechains (nur gueltig waehrend `process()`).
+     * N13: atomar, weil `reset()` (Message-Thread) und `setSidechainBuffer()` /
+     * `process()` (Audio-Thread) ihn beide beschreiben.
+     */
+    std::atomic<const juce::AudioBuffer<float>*> sidechainBuffer { nullptr };
 
     /** Kopie des externen Sidechains fuer den laufenden Block (in `prepare()` angelegt). */
     juce::AudioBuffer<float> sidechainCopy;

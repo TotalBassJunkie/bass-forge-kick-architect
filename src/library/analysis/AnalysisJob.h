@@ -7,7 +7,11 @@
  * Aufgaben vor. Der Analyser laeuft immer im Worker-Thread und darf den
  * Message-Thread nicht blockieren.
  *
- * Lebenszeit: der Destruktor bricht ab und wartet auf das Ende des Threads.
+ * Lebenszeit: der Destruktor bricht ab und wartet hoechstens
+ * `kDestructorWaitMs` auf das Ende des Threads (N10). Haengt ein Analyser
+ * (z. B. ein WAV-Leser auf einem NAS), wird der Worker abgekoppelt: er besitzt
+ * seinen Zustand selbst (`shared_ptr`) und beendet sich spaeter, ohne den
+ * Message-Thread zu blockieren.
  */
 #pragma once
 
@@ -16,6 +20,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -45,7 +50,15 @@ public:
     /** `analyser` wird fuer jede Aufgabe aufgerufen (Worker-Thread). */
     using Analyser = std::function<SampleAnalysis (const AnalysisTask&)>;
 
+    /** Wie `Analyser`, mit Abbruch-Flag: lange Analysen sollten es abfragen (N10). */
+    using AbortAwareAnalyser = std::function<SampleAnalysis (const AnalysisTask&,
+                                                             const std::atomic<bool>& shouldAbort)>;
+
+    /** Hoechstwartezeit des Destruktors auf den Worker (Millisekunden). */
+    static constexpr int kDestructorWaitMs = 2000;
+
     explicit AnalysisJob (Analyser analyserToUse);
+    explicit AnalysisJob (AbortAwareAnalyser analyserToUse);
     ~AnalysisJob();
 
     /** Startet die Liste im Hintergrund (vorheriger Lauf muss fertig sein). */
@@ -54,8 +67,12 @@ public:
     /** Bittet um Abbruch; bereits fertige Ergebnisse bleiben erhalten. */
     void cancel();
 
-    /** Blockiert bis der Thread fertig ist. */
-    void waitForCompletion();
+    /**
+     * Wartet bis der Thread fertig ist; `timeoutMs < 0` wartet unbegrenzt.
+     * Rueckgabe: false, wenn die Zeit ablief und der Worker noch laeuft
+     * (er bleibt dann zugeordnet; ein spaeterer Aufruf kann erneut warten).
+     */
+    bool waitForCompletion (int timeoutMs = -1);
 
     bool isRunning() const noexcept;
     bool wasCancelled() const noexcept;
@@ -64,16 +81,23 @@ public:
     const std::vector<SampleAnalysis>& results() const noexcept;
 
 private:
-    void run();
-    Analyser analyser;
-    std::vector<AnalysisTask> queue;
-    std::vector<SampleAnalysis> results_;
-    std::unique_ptr<juce::Thread> thread;
-    std::atomic<bool> cancelRequested { false };
-    std::atomic<bool> running { false };
-    std::atomic<bool> cancelled { false };
-    std::atomic<double> progressValue { 0.0 };
-    std::atomic<int> doneCount { 0 };
+    /** Vom Worker mitbesessener Zustand: ueberlebt den AnalysisJob (N10). */
+    struct Shared
+    {
+        AbortAwareAnalyser analyser;
+        std::vector<AnalysisTask> queue;
+        std::vector<SampleAnalysis> results;
+        std::atomic<bool> cancelRequested { false };
+        std::atomic<bool> running { false };
+        std::atomic<bool> cancelled { false };
+        std::atomic<double> progressValue { 0.0 };
+        std::atomic<int> doneCount { 0 };
+    };
+
+    static void run (const std::shared_ptr<Shared>& state);
+
+    std::shared_ptr<Shared> shared = std::make_shared<Shared>();
+    std::thread worker;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AnalysisJob)
 };
 

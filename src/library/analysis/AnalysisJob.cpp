@@ -1,143 +1,164 @@
 /*
  * B-27: Hintergrund-Analyse-Thread mit Fortschritt und Abbruch.
  *
- * Umsetzung: ein juce::Thread-Ableger ruft `AnalysisJob::run()` auf. Alle
- * Zustaende, die der Aufrufer sehen darf, sind atomar; `queue` und `results_`
- * werden nur vom Worker beschrieben bzw. erst nach `waitForCompletion()`
- * gelesen.
+ * Umsetzung: ein `std::thread` ruft `AnalysisJob::run()` auf. Der gesamte
+ * Laufzeitzustand (Queue, Ergebnisse, Atomics, Analyser) liegt in einem
+ * `Shared`, das der Worker per `shared_ptr` mitbesitzt (N10): Der Destruktor
+ * wartet nur begrenzt; haengt ein Analyser, wird der Worker abgekoppelt und
+ * beendet sich spaeter allein, ohne auf zerstoerten Speicher zuzugreifen.
  */
 #include "library/analysis/AnalysisJob.h"
+
+#include <chrono>
 
 namespace bfka
 {
 
-namespace
-{
-    /** Kleiner Worker, der die Arbeit des Besitzers ausfuehrt (B-27). */
-    class AnalysisJobThread final : public juce::Thread
-    {
-    public:
-        explicit AnalysisJobThread (std::function<void()> workToDo)
-            : juce::Thread ("bfka AnalysisJob"),
-              work (std::move (workToDo))
-        {
-        }
-
-        void run() override
-        {
-            if (work != nullptr)
-                work();
-        }
-
-    private:
-        std::function<void()> work;
-    };
-} // namespace
-
 AnalysisJob::AnalysisJob (Analyser analyserToUse)
-    : analyser (std::move (analyserToUse))
 {
+    if (analyserToUse != nullptr)
+        shared->analyser = [fn = std::move (analyserToUse)] (const AnalysisTask& task,
+                                                             const std::atomic<bool>&)
+        {
+            return fn (task);
+        };
+}
+
+AnalysisJob::AnalysisJob (AbortAwareAnalyser analyserToUse)
+{
+    shared->analyser = std::move (analyserToUse);
 }
 
 AnalysisJob::~AnalysisJob()
 {
     cancel();
-    waitForCompletion();
+
+    // N10: begrenzt warten. Haengt der Analyser (NAS-Lesezugriff), den Worker
+    // abkoppeln statt den Message-Thread unbegrenzt zu blockieren.
+    if (! waitForCompletion (kDestructorWaitMs) && worker.joinable())
+        worker.detach();
 }
 
 void AnalysisJob::start (std::vector<AnalysisTask> tasks)
 {
     // Ein noch laufender (oder noch nicht abgeraeumter) Job wird erst
     // abgeschlossen, dann neu gestartet.
-    if (thread != nullptr)
-        waitForCompletion();
+    if (worker.joinable())
+    {
+        if (! waitForCompletion (kDestructorWaitMs))
+        {
+            // Der alte Worker haengt: abkoppeln und mit frischem Zustand weiter.
+            // Der alte Worker haelt sein eigenes `Shared`.
+            shared->cancelRequested.store (true);
+            worker.detach();
 
-    queue = std::move (tasks);
-    results_.assign (queue.size(), SampleAnalysis {});
+            auto fresh = std::make_shared<Shared>();
+            fresh->analyser = shared->analyser;
+            shared = std::move (fresh);
+        }
+    }
 
-    cancelRequested.store (false);
-    cancelled.store (false);
-    doneCount.store (0);
-    progressValue.store (0.0);
-    running.store (true);
+    shared->queue = std::move (tasks);
+    shared->results.assign (shared->queue.size(), SampleAnalysis {});
 
-    thread = std::make_unique<AnalysisJobThread> ([this] { run(); });
+    shared->cancelRequested.store (false);
+    shared->cancelled.store (false);
+    shared->doneCount.store (0);
+    shared->progressValue.store (0.0);
+    shared->running.store (true);
 
-    if (! thread->startThread())
+    try
+    {
+        worker = std::thread ([state = shared] { run (state); });
+    }
+    catch (...)
     {
         // Thread konnte nicht angelegt werden: der Job gilt als beendet.
-        thread.reset();
-        running.store (false);
+        shared->running.store (false);
     }
 }
 
 void AnalysisJob::cancel()
 {
-    cancelRequested.store (true);
+    shared->cancelRequested.store (true);
 }
 
-void AnalysisJob::waitForCompletion()
+bool AnalysisJob::waitForCompletion (int timeoutMs)
 {
-    if (thread == nullptr)
-        return;
+    if (! worker.joinable())
+        return true;
 
-    // Ohne Abbruch-Signal warten: der Lauf endet nach der letzten Aufgabe.
-    thread->waitForThreadToExit (-1);
-    thread.reset();
+    if (timeoutMs >= 0)
+    {
+        const auto deadline = std::chrono::steady_clock::now()
+                              + std::chrono::milliseconds (timeoutMs);
+
+        while (shared->running.load())
+        {
+            if (std::chrono::steady_clock::now() >= deadline)
+                return false;
+
+            std::this_thread::sleep_for (std::chrono::milliseconds (1));
+        }
+    }
+
+    worker.join();
+    return true;
 }
 
 bool AnalysisJob::isRunning() const noexcept
 {
-    return running.load();
+    return shared->running.load();
 }
 
 bool AnalysisJob::wasCancelled() const noexcept
 {
-    return cancelled.load();
+    return shared->cancelled.load();
 }
 
 double AnalysisJob::progress() const noexcept
 {
-    return progressValue.load();
+    return shared->progressValue.load();
 }
 
 int AnalysisJob::completedCount() const noexcept
 {
-    return doneCount.load();
+    return shared->doneCount.load();
 }
 
 const std::vector<SampleAnalysis>& AnalysisJob::results() const noexcept
 {
-    return results_;
+    return shared->results;
 }
 
-void AnalysisJob::run()
+void AnalysisJob::run (const std::shared_ptr<Shared>& state)
 {
-    const int total = (int) queue.size();
+    const int total = (int) state->queue.size();
 
     for (int i = 0; i < total; ++i)
     {
-        if (cancelRequested.load())
+        if (state->cancelRequested.load())
         {
-            cancelled.store (true);
+            state->cancelled.store (true);
             break;
         }
 
         try
         {
-            if (analyser != nullptr)
-                results_[(size_t) i] = analyser (queue[(size_t) i]);
+            if (state->analyser != nullptr)
+                state->results[(size_t) i] = state->analyser (state->queue[(size_t) i],
+                                                              state->cancelRequested);
         }
         catch (...)
         {
             // Fehler in der Analyse: Ergebnis bleibt Standard, kein Abbruch.
         }
 
-        doneCount.store (i + 1);
-        progressValue.store ((double) (i + 1) / (double) total);
+        state->doneCount.store (i + 1);
+        state->progressValue.store ((double) (i + 1) / (double) total);
     }
 
-    running.store (false);
+    state->running.store (false);
 }
 
 } // namespace bfka

@@ -12,6 +12,7 @@
 #include "core/PresetIO.h"
 #include "engine/KickAssembler.h"
 #include "engine/KickRenderer.h"
+#include "engine/MidiModes.h"
 #include "fx/FxChainProcessor.h"
 #include "core/UndoHistory.h"
 
@@ -452,6 +453,13 @@ private:
     double currentSampleRate = 48000.0;
     int    currentBlockSize  = 512;
     std::atomic<int> lastNote { -1 };
+
+    /**
+     * N2: MIDI-Modus-Zustand (B-123). Gehoert dem Audio-Thread (processBlock);
+     * zurueckgesetzt wird nur in prepareToPlay/releaseResources, wenn kein
+     * Block laeuft.
+     */
+    MidiTriggerState midiState;
     std::atomic<float> masterGain { 0.8333333f };
     std::atomic<bool> sidechainActive { false };
 

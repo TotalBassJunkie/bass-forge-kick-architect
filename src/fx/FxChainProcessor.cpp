@@ -375,10 +375,18 @@ void FxChainProcessor::setChain (const FxChain& chain)
 
     bypassAll.store (chain.bypassAll, std::memory_order_relaxed);
 
-    moduleList.reserve (chain.modules.size());
-    slotList.reserve (chain.modules.size());
+    // N19: Obergrenze; ueberzaehlige Plaetze werden nicht gebaut.
+    const auto usable = juce::jmin (chain.modules.size(), (size_t) kMaxModules);
 
-    for (size_t i = 0; i < chain.modules.size(); ++i)
+    if (usable < chain.modules.size())
+        log::w ("FX-Kette: " + juce::String ((int) chain.modules.size())
+                + " Module, maximal " + juce::String (kMaxModules)
+                + " werden gebaut - der Rest wird ignoriert.");
+
+    moduleList.reserve (usable);
+    slotList.reserve (usable);
+
+    for (size_t i = 0; i < usable; ++i)
     {
         const auto& state = chain.modules[i];
 

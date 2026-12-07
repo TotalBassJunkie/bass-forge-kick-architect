@@ -2,6 +2,7 @@
 
 #include <utility>
 
+#include "fx/FxChainProcessor.h"
 #include "fx/FxFactory.h"
 
 namespace bfka
@@ -9,15 +10,10 @@ namespace bfka
 
 namespace
 {
-    /** Kettenplatz mit Werkswerten (kein `data`: Modul-Defaults gelten). */
+    /** Kettenplatz mit Werkswerten (kein `data`: Modul-Defaults gelten); N22. */
     FxModuleState makeSlot (const juce::String& type)
     {
-        FxModuleState state;
-        state.type    = type;
-        state.enabled = true;
-        state.mix     = 1.0f;
-        state.outGain = 1.0f;
-        return state;
+        return makeDefaultSlot (type);
     }
 } // namespace
 
@@ -54,6 +50,10 @@ int FxChainModel::addModule (FxType type)
     const auto typeString = toString (type);
 
     if (typeString.isEmpty() || locked)
+        return -1;
+
+    // N19/O10: nur so viele Plaetze, wie Host-Proxy-Parameter haben.
+    if ((int) chainData.modules.size() >= FxChainProcessor::kAutomatedModules)
         return -1;
 
     // Kein `data`: die Modul-Defaults gelten (Werkszustand des Moduls).

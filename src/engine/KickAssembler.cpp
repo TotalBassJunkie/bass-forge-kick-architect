@@ -159,6 +159,9 @@ bool KickAssembler::loadSlotWithSettings (int slot,
     auto buffer = std::make_unique<juce::AudioBuffer<float>> (numChannels, numSamples);
     buffer->clear();
 
+    // N4: 5. Argument = useReaderLeftChan, 6. = useReaderRightChan. Stereo muss
+    // beide Kanaele lesen (mit `false` bliebe Kanal 1 stumm); Mono bleibt
+    // einkanalig, die Voice verteilt ihn selbst auf beide Ausgaenge.
     reader->read (buffer.get(), 0, numSamples, 0, true, numChannels > 1);
 
     buffers[(size_t) slot]     = std::move (buffer);

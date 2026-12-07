@@ -53,6 +53,15 @@ public:
         `ignoreVisibility` ist gesetzt (Tests: die Komponente haengt in keinem Fenster). */
     void runTimerTick (bool ignoreVisibility = false);
 
+    /** N23: Meldungen in der Seitenleiste verschwinden nach dieser Zeit (wie KickPage). */
+    static constexpr double kStatusTimeoutMs = 6000.0;
+
+    /** Aktuelle Meldung (leer = keine); fuer Tests. */
+    const juce::String& statusMessage() const noexcept { return statusText; }
+
+    /** Test-Hilfe: tut so, als waere die Meldung `ms` Millisekunden aelter. */
+    void backdateStatusForTesting (double ms) noexcept { statusSetMs -= ms; }
+
     /** Zaehler fuer Tests: ausgefuehrte Refresh-Ticks bzw. ausgeloeste Loop-Kicks. */
     int refreshTickCount() const noexcept { return refreshTicks; }
     int loopTriggerCount() const noexcept { return loopTriggers; }
@@ -125,6 +134,7 @@ private:
     /** Rueckmeldung nach Speichern/Laden (Seitenleiste unten). */
     juce::String statusText;
     bool         statusIsError = false;
+    double       statusSetMs   = 0.0;
 
     /** Loop-Wiedergabe (Demo-Kick alle 1,5 s). */
     bool   loopEnabled = false;

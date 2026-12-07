@@ -34,7 +34,7 @@ namespace
             return 0;
 
         const auto clamped = juce::jlimit (0.0f, 1.0f, normalised);
-        return clampModeIndex ((int) (clamped * (float) (MidiModes::kModeCount - 1)));
+        return clampModeIndex ((int) std::lround (clamped * (float) (MidiModes::kModeCount - 1)));
     }
 }
 
@@ -60,6 +60,11 @@ juce::String MidiModes::nameFor (MidiMode mode)
 
     // Unbekannter Wert: gleiche Voreinstellung wie beim Trigger-Verhalten.
     return "POLY";
+}
+
+MidiMode MidiModes::fromNormalised (float normalised) noexcept
+{
+    return fromIndex (modeIndexFromNormalised (normalised));
 }
 
 MidiMode MidiModes::fromState (const KickState& state)

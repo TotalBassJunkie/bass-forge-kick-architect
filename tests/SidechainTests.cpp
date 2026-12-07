@@ -428,3 +428,36 @@ TEST_CASE ("Sidechain: ungueltige Bus-Layouts werden abgelehnt", "[fx][sidechain
 
     CHECK (processor.checkBusesLayoutSupported (mono));
 }
+
+// Audit N13: der Detektor-Zeiger ist atomar; reset() verwirft ihn
+TEST_CASE ("dynEq N13: reset() verwirft einen gesetzten Detektor-Block", "[fx][sidechain][audit]")
+{
+    DynamicEqModule module;
+    module.prepare (kSampleRate, kBlockSize);
+    setParamById (module, "sidechain", 1.0f);
+
+    juce::AudioBuffer<float> detector (2, kBlockSize);
+    fillConstant (detector, 0.5f, kBlockSize);
+
+    juce::AudioBuffer<float> buffer (2, kBlockSize);
+
+    // Einschwingen (Parameter-Glaettung), mit gesetztem Detektor: extern.
+    for (int block = 0; block < 12; ++block)
+    {
+        fillConstant (buffer, 0.25f, kBlockSize);
+        module.setSidechainBuffer (&detector);
+        module.process (buffer);
+    }
+
+    REQUIRE (module.isUsingExternalSidechain());
+
+    // Block gesetzt, dann per reset() verworfen: der naechste process() sieht
+    // keinen Detektor und bleibt intern.
+    module.setSidechainBuffer (&detector);
+    module.reset();
+
+    fillConstant (buffer, 0.25f, kBlockSize);
+    module.process (buffer);
+
+    CHECK_FALSE (module.isUsingExternalSidechain());
+}

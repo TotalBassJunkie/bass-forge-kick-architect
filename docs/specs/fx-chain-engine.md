@@ -472,7 +472,7 @@ Regeln:
 | **O7** | ~~Kartenindex ↔ Kettenposition bei unbekannten Typen (`nullptr`)~~ **behoben**: die Karte zeigt Titel aus dem Typ-String und den Hinweis „Für diesen Typ gibt es kein Modul“; der Platz bleibt erhalten | UI darf keine Karte für ein unbekanntes Modul zeichnen | erledigt mit B-90/B-91 (Phase 3) |
 | **O8** | `fxN_pM` → Modulparameter (F2) | Host-Automation je Modul | Nach Modulimplementierung: `params()`-Reihenfolge als Zuordnung festschreiben, `p12 = mix`, `p13` Reserve (Hypothese aus `03-RE-FINDINGS.md`, 3.2) |
 | **O9** | Display zeigt `post` **nach** OUT GAIN, aber **vor** der Latenzkorrektur | Vergleich zweier Displays kann verschoben wirken | Mit B-92 klären, ob die UI latenzkompensiert zeichnet |
-| **O10** | Keine Obergrenze für die Zahl der Module in der Kette | 76 Referenzketten haben max. 8 Module | UI-seitig begrenzen (z. B. 8), Engine bleibt offen |
+| **O10** | ~~Keine Obergrenze für die Zahl der Module in der Kette~~ **behoben (N19)**: die FX-Seite lässt höchstens `FxChainProcessor::kAutomatedModules` = 8 Plätze zu (so viele haben Host-Proxies `fx0..fx7`); `setChain()` baut höchstens `kMaxModules` = 32 und ignoriert den Rest mit Warnung | 76 Referenzketten haben max. 8 Module | erledigt |
 
 ### 9.1 CPU-Profil je Modul (B-149, Release-Messung B-153)
 

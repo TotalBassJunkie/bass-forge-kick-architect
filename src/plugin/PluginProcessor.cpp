@@ -166,6 +166,7 @@ void PluginProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 
     renderer.prepare (sampleRate, samplesPerBlock);
     fxChain.prepare (sampleRate, samplesPerBlock);
+    MidiModes::allNotesOff (midiState);   // N2: keine haengende Note aus dem Vorlauf
 
     // Arbeitskopie fuer den externen Detektor (B-146). Wird im Audio-Thread
     // nur beschrieben, nie vergroessert.
@@ -192,6 +193,7 @@ void PluginProcessor::releaseResources()
 {
     renderer.reset();
     fxChain.reset();
+    MidiModes::allNotesOff (midiState);   // N2
 }
 
 bool PluginProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -407,6 +409,14 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     {
         int renderedUpTo = 0;
 
+        // N2: MIDI-Modus (B-123) einmal je Block lesen (atomar, ohne Allokation).
+        float modeNormalised = 0.0f;
+
+        if (auto* modeParam = apvts.getRawParameterValue ("midi_mode"))
+            modeNormalised = modeParam->load (std::memory_order_relaxed);
+
+        const auto midiMode = MidiModes::fromNormalised (modeNormalised);
+
         const auto renderUpTo = [this, &outBuffer, &renderedUpTo, numSamples] (int position)
         {
             const auto target = juce::jlimit (0, numSamples, position);
@@ -424,14 +434,31 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
 
             if (message.isNoteOn())
             {
-                renderUpTo (meta.samplePosition);
-                lastNote.store (message.getNoteNumber());
-                renderer.noteOn();
+                const int note = message.getNoteNumber();
+
+                // N2: Der Modus entscheidet, ob diese Note den Kick ausloest
+                // (SINGLE: nur die erste, bis alle losgelassen sind). Der
+                // Halte-Zustand wird immer mitgefuehrt.
+                const bool fires = MidiModes::shouldTrigger (midiMode, note, midiState);
+
+                MidiModes::onNoteOn (midiMode, note, (int) message.getVelocity(), midiState);
+                lastNote.store (note);
+
+                if (fires)
+                {
+                    renderUpTo (meta.samplePosition);
+                    renderer.noteOn();
+                }
+            }
+            else if (message.isNoteOff())
+            {
+                MidiModes::onNoteOff (midiMode, message.getNoteNumber(), midiState);
             }
             else if (message.isAllNotesOff() || message.isAllSoundOff())
             {
                 renderUpTo (meta.samplePosition);
                 lastNote.store (-1);
+                MidiModes::allNotesOff (midiState);
                 renderer.allNotesOff();
             }
         }
@@ -480,6 +507,7 @@ void PluginProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, ju
     // Ein laufender Kick wird beendet, damit er beim Wiedereinschalten nicht
     // mitten im Verlauf weiterklingt.
     renderer.allNotesOff();
+    MidiModes::allNotesOff (midiState);   // N2
     sidechainActive.store (false, std::memory_order_relaxed);
 
     totalSamplesProcessed.fetch_add ((juce::int64) buffer.getNumSamples(),
@@ -710,16 +738,10 @@ void PluginProcessor::setBpm (double bpm)
 
 namespace
 {
-    /** Neuer Kettenplatz mit Werkswerten (kein `data`: Modul-Defaults gelten). */
+    /** Demo-Kettenplatz: gemeinsame Fabrik (N22), `data` als leerer Baum zum Befuellen. */
     FxModuleState makeDemoModule (const juce::String& type)
     {
-        FxModuleState state;
-        state.type    = type;
-        state.enabled = true;
-        state.mix     = 1.0f;
-        state.outGain = 1.0f;
-        state.data    = juce::ValueTree (juce::Identifier ("Module"));
-        return state;
+        return makeDefaultSlot (type, true);
     }
 
     /** Setzt ein Attribut in Anzeige-Einheiten (wie im Referenz-XML). */

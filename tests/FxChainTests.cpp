@@ -795,3 +795,21 @@ TEST_CASE ("M9: Enable-Flanke bei mix=0.5 rampt statt zu springen", "[fx][audit]
     const auto second = renderBlock();
     REQUIRE_THAT (second.getSample (0, 0), WithinAbs (fullBlend, 1.0e-6f));
 }
+
+// Audit N19/O10: harte Engine-Obergrenze
+TEST_CASE ("N19: setChain baut hoechstens kMaxModules Plaetze", "[fx][audit]")
+{
+    const ScopedTypeOverride overrideFinal (FxType::finalizer,
+                                            [] { return std::make_unique<PassThroughModule> (FxType::finalizer); });
+
+    FxChain chain;
+
+    for (int i = 0; i < FxChainProcessor::kMaxModules + 8; ++i)
+        chain.modules.push_back (makeModule ("final"));
+
+    FxChainProcessor chainProcessor;
+    chainProcessor.prepare (kSampleRate, kBlockSize);
+    chainProcessor.setChain (chain);
+
+    REQUIRE (chainProcessor.numModules() == FxChainProcessor::kMaxModules);
+}

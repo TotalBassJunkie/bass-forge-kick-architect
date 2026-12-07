@@ -5,6 +5,8 @@
 
 #include "fx/FxModule.h"
 #include "ui/FxChainModel.h"
+#include "fx/FxChainProcessor.h"
+#include "core/KickState.h"
 
 using namespace bfka;
 using Catch::Matchers::WithinAbs;
@@ -157,4 +159,45 @@ TEST_CASE ("FxChainModel: Add mit unbekanntem Typ aendert nichts", "[ui][model]"
 
     REQUIRE (model.addModule ((FxType) 99) == -1);
     REQUIRE (model.size() == 0);
+}
+
+// Audit N22: eine gemeinsame Slot-Fabrik, `data`-Semantik festgelegt
+TEST_CASE ("N22: makeDefaultSlot ist die gemeinsame Fabrik (XML-Gleichheit)", "[ui][model][audit]")
+{
+    const auto dump = [] (const FxModuleState& state)
+    {
+        return state.type + "|" + juce::String (state.enabled ? 1 : 0)
+               + "|" + juce::String (state.mix, 6) + "|" + juce::String (state.outGain, 6)
+               + "|" + (state.data.isValid() ? state.data.toXmlString() : juce::String ("<invalid>"));
+    };
+
+    FxChainModel model;
+    const auto index = model.addModule (FxType::equalizer);
+    REQUIRE (index == 0);
+
+    // Das Modell benutzt die Fabrik: identischer Dump, `data` ungueltig.
+    REQUIRE (dump (*model.module (index)) == dump (makeDefaultSlot ("eq")));
+    REQUIRE_FALSE (makeDefaultSlot ("eq").data.isValid());
+
+    // Die Demo-Variante unterscheidet sich nur durch den leeren `Module`-Baum.
+    const auto demo = makeDefaultSlot ("eq", true);
+    REQUIRE (demo.data.isValid());
+    REQUIRE (demo.data.getType() == juce::Identifier ("Module"));
+    REQUIRE (demo.data.getNumProperties() == 0);
+    REQUIRE (demo.type == model.module (index)->type);
+    REQUIRE (demo.enabled == model.module (index)->enabled);
+    REQUIRE (demo.mix == model.module (index)->mix);
+    REQUIRE (demo.outGain == model.module (index)->outGain);
+}
+
+// Audit N19/O10: Obergrenze der Plaetze
+TEST_CASE ("N19: FxChainModel lehnt mehr als kAutomatedModules Plaetze ab", "[ui][model][audit]")
+{
+    FxChainModel model;
+
+    for (int i = 0; i < FxChainProcessor::kAutomatedModules; ++i)
+        REQUIRE (model.addModule (FxType::equalizer) == i);
+
+    REQUIRE (model.addModule (FxType::equalizer) == -1);
+    REQUIRE (model.size() == FxChainProcessor::kAutomatedModules);
 }
