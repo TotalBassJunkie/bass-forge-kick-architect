@@ -6,6 +6,7 @@
 #include <array>
 #include <atomic>
 
+#include "engine/KeyTrackHandoff.h"
 #include "engine/SampleVoice.h"
 
 namespace bfka
@@ -154,6 +155,39 @@ public:
     void noteOn();
 
     /**
+     * Wie `noteOn()`, mit der gespielten MIDI-Note (N2, KEY TRACK Phase 2).
+     *
+     * Audio-Thread-tauglich (allokiert nicht, ohne Sperre, rendert nie): vor dem
+     * Start uebernimmt jede Voice mit veroeffentlichtem `SlotKeyPlan` den
+     * passenden Eintrag (vorgerenderter Puffer bzw. Offset) fuer diese Note.
+     * Ohne Plan (kein KEY-TRACK-Slot) ist das genau `noteOn()`. Fehlt der
+     * Eintrag (kalter Cache, Note ausserhalb der aufgewaermten Offsets), spielt
+     * die Voice nie die Transposition der vorigen Note: bei Stretch == 1 die
+     * Rohquelle mit dem Offset am Leseschritt (richtige Tonhoehe, ohne Rendering,
+     * Laenge/Klang wie REPITCH), sonst die untransponierte Basis. Der
+     * Message-Thread rendert nach, die naechste Note trifft.
+     * Mitten in einer laufenden Voice wird nie getauscht.
+     */
+    void noteOn (int midiNote);
+
+    /** Uebergabe der KEY-TRACK-Plaene (Message -> Audio); siehe `KeyPlanHandoff`. */
+    KeyPlanHandoff& keyTrackHandoff() noexcept { return keyPlans; }
+    const KeyPlanHandoff& keyTrackHandoff() const noexcept { return keyPlans; }
+
+    /** Zuletzt uebernommener KEY-TRACK-Offset eines Slots (`kNoKeyOffset` = keiner). Diagnose/Test. */
+    static constexpr int kNoKeyOffset = 9999;
+    int    keyTrackAdoptedOffset (int slotIndex) const noexcept;
+
+    /** Wirksamer Pitch (Nutzer + Offset) des zuletzt uebernommenen Eintrags (Diagnose/Test). */
+    double keyTrackAdoptedPitch (int slotIndex) const noexcept;
+
+    /** Liest die Voice eines Slots (Diagnose/Test, z. B. `keyTrackOffset()`). */
+    const SampleVoice* voiceAt (int slotIndex) const noexcept
+    {
+        return (slotIndex >= 0 && slotIndex < kNumSlots) ? &voices[(size_t) slotIndex] : nullptr;
+    }
+
+    /**
      * M14: All-Notes-Off/All-Sound-Off. Haelt den laufenden Kick an und setzt die
      * Voices zurueck (kein Allokieren; auch aus dem Audio-Thread zulaessig).
      * Die laufende Autogain-Messung wird verworfen, weil sie nur einen
@@ -207,6 +241,8 @@ public:
     void resetAutoGain() noexcept;
 
 private:
+    void adoptKeyPlans (int midiNote) noexcept;
+    void forgetKeyAdoption (int slotIndex) noexcept;
     void updateTimeline() noexcept;
     void updateSoloState() noexcept;
     void resetBodyMeasurement() noexcept;
@@ -226,6 +262,26 @@ private:
     std::array<VoiceSettings, (size_t) kNumSlots> voiceSettings {};
     std::array<bool, (size_t) kNumSlots>          slotHasSample {};
     bool anySolo = false;
+
+    // --- KEY TRACK (N2, Phase 2) ---------------------------------------------
+    KeyPlanHandoff keyPlans;
+
+    /** Nur der Audio-Thread: zuletzt uebernommener Plan (Folgenummer) und Offset je Slot. */
+    /** Atomar (relaxed): `forgetKeyAdoption()` schreibt sie vom Message-Thread (Audio ausgesetzt). */
+    std::array<std::atomic<std::uint64_t>, (size_t) kNumSlots> adoptedSerial {};
+    std::array<std::atomic<int>, (size_t) kNumSlots>           adoptedOffset {};
+
+    /** Basis-Puffer des direkten Wegs (`setSlotPreRendered`, nur im ausgesetzten Zustand geschrieben). */
+    std::array<const juce::AudioBuffer<float>*, (size_t) kNumSlots> baseBuffer {};
+    std::array<double, (size_t) kNumSlots>                          baseRate {};
+
+    struct KeyDiag
+    {
+        std::atomic<int>    offset { kNoKeyOffset };
+        std::atomic<double> pitch  { 0.0 };
+    };
+
+    std::array<KeyDiag, (size_t) kNumSlots> keyDiag;
 
     // --- Konfiguration -----------------------------------------------------
     /** M1: Einstellungen als einzelne Atomics (Schreiber: UI und Audio-Thread). */

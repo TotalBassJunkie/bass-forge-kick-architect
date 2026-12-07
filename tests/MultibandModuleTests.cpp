@@ -18,11 +18,9 @@ using namespace bfka;
 using Catch::Matchers::WithinAbs;
 
 // Allokationszaehler fuer den H3-Test: zaehlt nur, solange das Flag gesetzt ist.
-namespace
-{
-    std::atomic<bool> gCountAllocations { false };
-    std::atomic<long> gAllocationCount { 0 };
-}
+// Externe Bindung: KeyTrackLiveTests.cpp (N2) nutzt denselben Zaehler.
+std::atomic<bool> gCountAllocations { false };
+std::atomic<long> gAllocationCount { 0 };
 
 void* operator new (std::size_t size)
 {

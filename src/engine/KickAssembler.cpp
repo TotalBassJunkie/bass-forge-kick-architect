@@ -325,6 +325,38 @@ const PreRenderKey* KickAssembler::slotPreRenderKey (int slot) const noexcept
     return &preRenderKeys[(size_t) slot];
 }
 
+std::shared_ptr<const PreRendered> KickAssembler::findPreRender (int slot, double pitchSemitones,
+                                                                 double stretchFactor)
+{
+    if (! juce::isPositiveAndBelow (slot, KickState::kNumSlots)
+        || buffers[(size_t) slot] == nullptr)
+        return nullptr;
+
+    PreRenderKey key;
+    key.sampleId       = sampleIds[(size_t) slot];
+    key.pitchSemitones = pitchSemitones;
+    key.stretchFactor  = stretchFactor;
+    key.mode           = 0;   // keepPitch
+
+    return preRenderCache.get (key);
+}
+
+std::shared_ptr<const PreRendered> KickAssembler::renderPreRender (int slot, double pitchSemitones,
+                                                                   double stretchFactor)
+{
+    if (! juce::isPositiveAndBelow (slot, KickState::kNumSlots)
+        || buffers[(size_t) slot] == nullptr)
+        return nullptr;
+
+    PreRenderKey key;
+    key.sampleId       = sampleIds[(size_t) slot];
+    key.pitchSemitones = pitchSemitones;
+    key.stretchFactor  = stretchFactor;
+    key.mode           = 0;   // keepPitch
+
+    return preRenderCache.getOrRender (key, *buffers[(size_t) slot], sourceRates[(size_t) slot]);
+}
+
 void KickAssembler::updatePreRender (int slot, const VoiceSettings& settings, KickRenderer& renderer)
 {
     const auto index = (size_t) slot;

@@ -207,6 +207,12 @@ int PreRenderCache::maxEntries() const noexcept
     return maxEntryCount;
 }
 
+void PreRenderCache::setMaxEntries (int newMaxEntries)
+{
+    maxEntryCount = juce::jmax (1, newMaxEntries);
+    evictIfNeeded();
+}
+
 // ---------------------------------------------------------------------------
 // Renderer (Ticket B-45)
 // ---------------------------------------------------------------------------

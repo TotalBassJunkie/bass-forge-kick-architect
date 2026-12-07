@@ -82,6 +82,9 @@ public:
     void         clear();
     int          maxEntries() const noexcept;
 
+    /** Aendert die Kapazitaet (min. 1) und verdraengt ggf. LRU-Eintraege (KEY TRACK: 12 je Slot). */
+    void         setMaxEntries (int newMaxEntries);
+
 private:
     // Feldname weicht vom Vertragstext ab: ein Datenelement und eine Methode
     // duerfen in C++ nicht denselben Namen tragen. maxEntries() bleibt Zugriff.

@@ -6,12 +6,16 @@
 
 #include <array>
 #include <atomic>
+#include <cstdint>
 #include <optional>
+#include <vector>
 
 #include "core/KickState.h"
 #include "core/PresetIO.h"
 #include "engine/KickAssembler.h"
 #include "engine/KeyState.h"
+#include "engine/KeyTrackHandoff.h"
+#include "engine/KeyTracker.h"
 #include "engine/KickRenderer.h"
 #include "engine/MidiModes.h"
 #include "fx/FxChainProcessor.h"
@@ -62,7 +66,8 @@ private:
 class PluginProcessor final : public juce::AudioProcessor,
                               public juce::ChangeBroadcaster,
                               private juce::AudioProcessorValueTreeState::Listener,
-                              private juce::AsyncUpdater
+                              private juce::AsyncUpdater,
+                              private juce::Timer
 {
 public:
     PluginProcessor();
@@ -289,6 +294,62 @@ public:
     /** Erkannter Grundton des Samples in `slot` (0..11, -1 = unbekannt). */
     int getSlotRoot (int slot) const;
 
+    // --- KEY TRACK, Phase 2 (N2): Note-On transponiert KEY-TRACK-Slots -------
+    //
+    // Threading-Modell:
+    //  - Audio-Thread (`processBlock`): bei einem ausloesenden Note-On waehlt
+    //    `KickRenderer::noteOn (note)` je KEY-TRACK-Slot den Eintrag des
+    //    veroeffentlichten `SlotKeyPlan` (Offset -> vorgerenderter Puffer bzw.
+    //    Offset am Leseschritt). Er rendert nie, allokiert nie, sperrt nie,
+    //    haelt das Audio nie an. Ist `keyTrackMask != 0`, legt er die Note
+    //    zusaetzlich per Atomic in `KeyNoteMailbox` (kein `triggerAsyncUpdate`).
+    //  - Message-Thread (Timer, ca. 30 Hz, `keyTrackTick()`): holt die neueste
+    //    Note; fehlt einem Plan der Eintrag, rendert er ihn (WSOLA) ohne
+    //    `ScopedAudioSuspend` und veroeffentlicht einen neuen Plan. Sonst waermt
+    //    er je Tick EINEN der 12 moeglichen Offsets je KEEP-PITCH-Slot auf.
+    //  - Aufwaermen (Plan neu gebaut): Slot wird KEY-TRACK-gefuehrt, Sample
+    //    wechselt, Modus/fester Grundton/Rolle wechselt, Pitch/Stretch-Regler
+    //    losgelassen (`applySlotSettings`), Zustand ersetzt (`applyState`).
+    //  - Kalter Cache: fehlt der Offset der Note im Plan, spielt die Voice nie die
+    //    Transposition der vorigen Note: bei Stretch == 1 die Rohquelle mit dem
+    //    Offset am Leseschritt (richtige Tonhoehe, kein Rendering), sonst die
+    //    untransponierte Basis. Der Message-Thread rendert nach (hoechstens eines je
+    //    Tick), die naechste Note mit diesem Offset trifft den Puffer.
+    //  - Plaene/Cache gehoeren dem Message-Thread: andere Threads setzen nur ein
+    //    Dirty-Flag, das der Timer verarbeitet. REPITCH-Slots brauchen nichts: der Offset geht ohne Rendering
+    //    in den Leseschritt.
+
+    /** Ein Tick der Message-Thread-Seite (Timer ruft ihn; Tests auch direkt). */
+    void keyTrackTick();
+
+    /** Tickt, bis nichts mehr aufzuwaermen ist (Tests/Offline; kann rendern, also langsam). */
+    void flushKeyTrackWarmup();
+
+    /** Wie viele Offsets noch auf ihr Vorab-Rendering warten (alle Slots). */
+    int keyTrackWarmupPending() const noexcept;
+
+    /** Bit i gesetzt = Slot i ist KEY-TRACK-gefuehrt und belegt (Spiegel fuer den Audio-Thread). */
+    std::uint32_t getKeyTrackMask() const noexcept { return keyTrackMask.load (std::memory_order_relaxed); }
+
+    /** Der veroeffentlichte Plan eines Slots (Message-Thread; nullptr = kein KEY TRACK). Diagnose/Test. */
+    const SlotKeyPlan* getKeyTrackPlan (int slot) const noexcept;
+
+    /** Uebernommener Offset/Pitch der Voice (Audio-Seite, atomar gespiegelt); Diagnose/Test. */
+    int    getSlotKeyOffset (int slot) const noexcept { return renderer.keyTrackAdoptedOffset (slot); }
+    double getSlotKeyPitch  (int slot) const noexcept { return renderer.keyTrackAdoptedPitch (slot); }
+
+    /** Wartende (ersetzte) Plaene eines Slots (Diagnose/Test). */
+    int getKeyTrackRetiredCount (int slot) const noexcept { return renderer.keyTrackHandoff().numRetired (slot); }
+
+    /** Lebensdauer-Epoche der Plaene; nur `processBlock()` zaehlt sie hoch (Diagnose/Test). */
+    std::uint64_t getKeyTrackEpoch() const noexcept { return renderer.keyTrackHandoff().currentEpoch(); }
+
+    /** Kapazitaet des Vorab-Caches (Diagnose/Test). */
+    int getPreRenderCapacity() const noexcept { return assembler.preRenderCapacity(); }
+
+    /** Mailbox der Noten (Audio -> Message) fuer Tests. */
+    const KeyNoteMailbox& getKeyNoteMailbox() const noexcept { return keyNoteMailbox; }
+
     /** Laenge des aktuellen Kicks in Sekunden (Anzeige im Visualiser). */
     double getKickLengthSeconds() const noexcept { return renderer.kickLengthSeconds(); }
 
@@ -445,8 +506,33 @@ private:
     // eingehende Automation setzt den DSP direkt, Aenderungen an Modul/UI
     // schreiben den Proxy zurueck. Die Zuordnung steht in `FxParamBridge`.
 
+    /** KEY TRACK (N2): Timer auf dem Message-Thread, ruft `keyTrackTick()`. */
+    void timerCallback() override { keyTrackTick(); }
+
+    /**
+     * Baut die `SlotKeyPlan`s aus dem Zustand neu (Message-Thread, rendert nie):
+     * fuellt Eintraege aus dem Cache, stellt fehlende Offsets in die
+     * Aufwaerm-Warteschlange, passt die Cache-Kapazitaet an und spiegelt die
+     * Maske fuer den Audio-Thread. `forceAll` baut auch unveraenderte Slots neu.
+     * `knownState`: bereits gelesener Zustand (spart ein `captureState()`).
+     * Slots, die aufhoeren KEY-TRACK-gefuehrt zu sein, gehen auf ihre Basis
+     * (Nutzer-Pitch) zurueck.
+     */
+    void rebuildKeyTrackPlans (bool forceAll, const KickState* knownState = nullptr);
+
+    /** true auf dem Message-Thread (oder ohne MessageManager: Offline/Tests). */
+    static bool isKeyTrackThread() noexcept;
+
+    /** Startet den 30-Hz-Timer, falls moeglich (nur Message-Thread). */
+    void ensureKeyTrackTimer();
+
+    void publishKeyTrackPlan (int slot);
+    bool renderKeyTrackEntry (int slot, int offset);
+    bool fillKeyTrackMissesForNote (int note);
+    bool warmKeyTrackOne();
+
     /** APVTS-Listener; laeuft je nach Host auf Message- oder Audio-Thread. */
-    void handleAsyncUpdate() override { refreshFxLatencyIfChanged(); }
+    void handleAsyncUpdate() override { refreshFxLatencyIfChanged(); ensureKeyTrackTimer(); }
     void parameterChanged (const juce::String& parameterID, float newValue) override;
 
     /** Setzt einen Proxy-Wert (0...1) am Modul/Kettenplatz (ohne Zustand). */
@@ -506,6 +592,39 @@ private:
     double currentSampleRate = 48000.0;
     int    currentBlockSize  = 512;
     std::atomic<int> lastNote { -1 };
+
+    // --- KEY TRACK, Phase 2 (N2) -------------------------------------------
+    /** Audio -> Message: letzte ausloesende Note, nur wenn `keyTrackMask != 0`. */
+    KeyNoteMailbox keyNoteMailbox;
+
+    /** Message -> Audio: Bit je KEY-TRACK-Slot (wird von `rebuildKeyTrackPlans()` gesetzt). */
+    std::atomic<std::uint32_t> keyTrackMask { 0 };
+
+    /**
+     * Von einem anderen Thread angefordert (Host ruft `setStateInformation()` z. B. aus
+     * einem Worker): der Timer baut die Plaene dann auf dem Message-Thread neu.
+     */
+    std::atomic<bool> keyTrackDirty { false };
+
+    /** Offene Note, deren fehlende Offsets noch nachzurendern sind (Message-Thread, -1 = keine). */
+    int keyPendingNote = -1;
+
+    /** Aufbau-Zustand je Slot; nur Message-Thread. */
+    struct KeyTrackSlot
+    {
+        bool         active  = false;
+        int          root    = -1;
+        Role         role    = Role::none;
+        bool         repitch = false;
+        double       userPitch = 0.0;
+        double       stretch   = 1.0;
+        juce::String sampleId;
+        std::vector<KeyPlanEntry> entries;
+        std::vector<int>          warmQueue;   ///< Offsets, deren Puffer noch fehlen
+    };
+
+    std::array<KeyTrackSlot, (size_t) KickState::kNumSlots> keySlots;
+    std::uint32_t keyNoteSeen = 0;
 
     /**
      * N2: MIDI-Modus-Zustand (B-123). Gehoert dem Audio-Thread (processBlock);

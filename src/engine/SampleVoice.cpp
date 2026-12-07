@@ -82,6 +82,8 @@ void SampleVoice::setSource (const juce::AudioBuffer<float>* sample, double sour
     source = sample;
     sourceRate = (sourceSampleRate > 0.0) ? sourceSampleRate : outputRate;
 
+    keyOffsetSemitones = 0.0;   // KEY TRACK: neue Quelle, alter Offset gilt nicht mehr
+
     active  = false;
     elapsed = 0;
 
@@ -108,8 +110,22 @@ void SampleVoice::setPreRendered (const juce::AudioBuffer<float>* buffer, double
     preRendered     = buffer;
     preRenderedRate = (sampleRate > 0.0) ? sampleRate : outputRate;
 
+    // Direkter Weg (Message-Thread, Audio ausgesetzt): setzt die Basis ohne
+    // KEY-TRACK-Offset; den naechsten Offset bringt der naechste Note-On.
+    keyOffsetSemitones = 0.0;
+
     // Eine laufende Voice bleibt aktiv: der Puffer ist nur eine andere Quelle,
     // keine Unterbrechung.
+    updateDerived();
+}
+
+void SampleVoice::adoptKeyTrack (const juce::AudioBuffer<float>* buffer, double bufferSampleRate,
+                                 double rawPathOffsetSemitones) noexcept
+{
+    preRendered        = buffer;
+    preRenderedRate    = (bufferSampleRate > 0.0) ? bufferSampleRate : outputRate;
+    keyOffsetSemitones = finiteOr (rawPathOffsetSemitones, 0.0);
+
     updateDerived();
 }
 
@@ -155,7 +171,8 @@ void SampleVoice::updateDerived() noexcept
     const double effectivePitch   = usePreRendered
                                         ? 1.0
                                         : std::pow (2.0, juce::jlimit (-24.0, 24.0,
-                                                                       finiteOr (voiceSettings.pitchSemitones, 0.0)) / 12.0);
+                                                                       finiteOr (voiceSettings.pitchSemitones, 0.0)
+                                                                           + keyOffsetSemitones) / 12.0);
     const double effectiveStretch = usePreRendered
                                         ? 1.0
                                         : juce::jlimit (0.25, 8.0, finiteOr (voiceSettings.stretchFactor, 1.0));

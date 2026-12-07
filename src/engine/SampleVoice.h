@@ -149,6 +149,21 @@ public:
      */
     void setPreRendered (const juce::AudioBuffer<float>* buffer, double sampleRate);
 
+    /**
+     * KEY TRACK (N2, Phase 2): Uebernahme eines Eintrags aus einem `SlotKeyPlan`
+     * zu Beginn eines Note-On. Audio-Thread-tauglich: allokiert nicht, loggt
+     * nicht, nimmt keine Sperre. Setzt den vorgerenderten Puffer (nullptr =
+     * Rohquelle) und den Offset in Halbtoenen, der ausschliesslich auf dem
+     * Rohquellen-Weg zum Pitch addiert wird (REPITCH, oder KEEP PITCH ohne
+     * Puffer); mit Puffer steckt der Offset schon darin.
+     * Nur aufrufen, wenn die Voice gleich neu startet (kein Mid-Voice-Wechsel).
+     */
+    void adoptKeyTrack (const juce::AudioBuffer<float>* buffer, double bufferSampleRate,
+                        double rawPathOffsetSemitones) noexcept;
+
+    /** Aktueller KEY-TRACK-Offset der Rohquellen-Wiedergabe (Diagnose/Test). */
+    double keyTrackOffset() const noexcept { return keyOffsetSemitones; }
+
     /** true, wenn die Tonhoehe wirklich erhalten bleibt (KEEP PITCH mit Puffer). */
     bool isPitchAccurate() const noexcept { return pitchAccurate; }
 
@@ -222,6 +237,7 @@ private:
     // KEEP PITCH mit vorgerendertem Puffer werden beide auf 1,0 gesetzt: der
     // Puffer enthaelt Pitch und Stretch bereits. Siehe
     // docs/specs/voice-and-render.md, Abschnitt 9.
+    double keyOffsetSemitones = 0.0;   ///< KEY TRACK (N2): Offset nur fuer den Rohquellen-Weg
     double pitchRatio   = 1.0;   ///< 2^(Halbtoene/12); B-42
     double stretchRatio = 1.0;   ///< Zeitfaktor >1 = laenger; B-42
 

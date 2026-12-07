@@ -73,6 +73,7 @@ set(BFKA_ENGINE_SOURCES
     src/engine/PhaseAlign.cpp
     src/engine/KeyState.cpp
     src/engine/KeyTracker.cpp
+    src/engine/KeyTrackHandoff.cpp
     src/engine/AlignEngine.cpp
     src/engine/AlignReport.cpp
     src/engine/MidiModes.cpp
@@ -208,6 +209,7 @@ set(BFKA_HEADERS
     src/engine/PhaseAlign.h
     src/engine/KeyState.h
     src/engine/KeyTracker.h
+    src/engine/KeyTrackHandoff.h
     src/library/UserStyles.h
     src/library/analysis/KeyDetector.h
     src/library/analysis/AnalysisJob.h

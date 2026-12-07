@@ -72,6 +72,10 @@ void KickRenderer::setSlot (int slotIndex,
     voiceSettings[index] = newSettings;
     slotHasSample[index] = (sample != nullptr);
 
+    forgetKeyAdoption (slotIndex);   // KEY TRACK: neue Quelle, alter Puffer/Offset gilt nicht mehr
+    baseBuffer[index] = nullptr;
+    baseRate[index]   = 0.0;
+
     auto& voice = voices[index];
     voice.prepare (preparedSampleRate, preparedBlockSize);
     // H1: ein alter vorgerenderter Puffer gehoert zur alten Quelle.
@@ -97,6 +101,10 @@ void KickRenderer::clearSlot (int slotIndex)
     voiceSettings[index] = VoiceSettings();
     slotHasSample[index] = false;
 
+    forgetKeyAdoption (slotIndex);
+    baseBuffer[index] = nullptr;
+    baseRate[index]   = 0.0;
+
     voices[index].setPreRendered (nullptr, preparedSampleRate);
     voices[index].setSource (nullptr, preparedSampleRate);
     voices[index].reset();
@@ -112,7 +120,40 @@ void KickRenderer::setSlotPreRendered (int slotIndex,
     if (slotIndex < 0 || slotIndex >= kNumSlots)
         return;
 
+    // Direkter Weg (Message-Thread, Audio ausgesetzt): setzt die Basis. Eine
+    // frueher uebernommene KEY-TRACK-Auswahl gilt nicht mehr; der naechste
+    // Note-On uebernimmt den Eintrag des (ggf. neuen) Plans erneut.
+    forgetKeyAdoption (slotIndex);
+    baseBuffer[(size_t) slotIndex] = buffer;
+    baseRate[(size_t) slotIndex]   = bufferSampleRate;
     voices[(size_t) slotIndex].setPreRendered (buffer, bufferSampleRate);
+}
+
+void KickRenderer::forgetKeyAdoption (int slotIndex) noexcept
+{
+    const auto index = (size_t) slotIndex;
+
+    adoptedSerial[index].store (0, std::memory_order_relaxed);
+    adoptedOffset[index].store (0, std::memory_order_relaxed);
+    keyPlans.markInUse (slotIndex, nullptr);
+    keyDiag[index].offset.store (kNoKeyOffset, std::memory_order_relaxed);
+    keyDiag[index].pitch.store (0.0, std::memory_order_relaxed);
+}
+
+int KickRenderer::keyTrackAdoptedOffset (int slotIndex) const noexcept
+{
+    if (slotIndex < 0 || slotIndex >= kNumSlots)
+        return kNoKeyOffset;
+
+    return keyDiag[(size_t) slotIndex].offset.load (std::memory_order_relaxed);
+}
+
+double KickRenderer::keyTrackAdoptedPitch (int slotIndex) const noexcept
+{
+    if (slotIndex < 0 || slotIndex >= kNumSlots)
+        return 0.0;
+
+    return keyDiag[(size_t) slotIndex].pitch.load (std::memory_order_relaxed);
 }
 
 const VoiceSettings& KickRenderer::slotSettings (int slotIndex) const noexcept
@@ -280,6 +321,90 @@ void KickRenderer::noteOn()
             voice.startAt (0);
         else
             voice.reset();
+    }
+}
+
+void KickRenderer::noteOn (int midiNote)
+{
+    if (prepared)
+        adoptKeyPlans (midiNote);
+
+    noteOn();
+}
+
+void KickRenderer::adoptKeyPlans (int midiNote) noexcept
+{
+    if (midiNote < 0)
+        return;
+
+    for (int slot = 0; slot < kNumSlots; ++slot)
+    {
+        const auto* plan = keyPlans.planFor (slot);
+
+        // Untracked: ein Atomic-Load, sonst nichts (kein Verhaltensunterschied).
+        if (plan == nullptr || ! slotHasSample[(size_t) slot])
+            continue;
+
+        const auto index  = (size_t) slot;
+        const int  offset = plan->offsetForNote (midiNote);
+
+        if (plan->serial == adoptedSerial[index].load (std::memory_order_relaxed)
+            && offset == adoptedOffset[index].load (std::memory_order_relaxed))
+            continue;   // schon uebernommen
+
+        const juce::AudioBuffer<float>* buffer = nullptr;
+        double bufferRate = 0.0;
+        double rawOffset  = (double) offset;
+        double pitch      = voiceSettings[index].pitchSemitones + (double) offset;
+
+        if (! plan->repitch)
+        {
+            const auto* entry = plan->find (offset);
+
+            if (entry == nullptr)
+            {
+                // Kalter Cache: nie die Transposition der VORIGEN Note weiterspielen.
+                // Stretch == 1: Rohquelle mit Offset am Leseschritt (richtige
+                // Tonhoehe, ohne Rendering). Sonst die untransponierte Basis.
+                // Der Plan wird NICHT als uebernommen vermerkt, damit der naechste
+                // Note-On mit nachgerendertem Eintrag neu waehlt.
+                if (plan->rawFallback)
+                {
+                    voices[index].adoptKeyTrack (nullptr, 0.0, rawOffset);
+                    keyDiag[index].offset.store (offset, std::memory_order_relaxed);
+                    keyDiag[index].pitch.store (pitch, std::memory_order_relaxed);
+                }
+                else
+                {
+                    voices[index].adoptKeyTrack (baseBuffer[index], baseRate[index], 0.0);
+                    keyDiag[index].offset.store (0, std::memory_order_relaxed);
+                    keyDiag[index].pitch.store (voiceSettings[index].pitchSemitones, std::memory_order_relaxed);
+                }
+
+                adoptedSerial[index].store (0, std::memory_order_relaxed);
+                keyPlans.markInUse (slot, nullptr);   // die Voice liest keinen Plan-Puffer mehr
+                continue;
+            }
+
+            pitch = entry->effectivePitch;
+
+            if (entry->data != nullptr)
+            {
+                buffer     = &entry->data->buffer;
+                bufferRate = entry->data->sampleRate;
+                rawOffset  = 0.0;   // der Offset steckt im Puffer
+            }
+        }
+
+        voices[index].adoptKeyTrack (buffer, bufferRate, rawOffset);
+
+        // Erst jetzt als benutzt melden; die Lebensdauer-Regel in KeyPlanHandoff
+        // deckt das Fenster dazwischen ab (Epoche).
+        keyPlans.markInUse (slot, plan);
+        adoptedSerial[index].store (plan->serial, std::memory_order_relaxed);
+        adoptedOffset[index].store (offset, std::memory_order_relaxed);
+        keyDiag[index].offset.store (offset, std::memory_order_relaxed);
+        keyDiag[index].pitch.store (pitch, std::memory_order_relaxed);
     }
 }
 

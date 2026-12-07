@@ -98,6 +98,31 @@ public:
      */
     const PreRenderKey* slotPreRenderKey (int slot) const noexcept;
 
+    // --- KEY TRACK, Phase 2 (N2): Zugriff auf den Cache ohne Voice-Eingriff ----
+    // Alle drei nur Message-Thread. Sie haengen nichts an eine Voice und brauchen
+    // deshalb kein `ScopedAudioSuspend`: der Aufrufer reicht das Ergebnis ueber
+    // `KeyPlanHandoff` an den Audio-Thread.
+
+    /** Cache-Treffer fuer KEEP PITCH (pitch/stretch wie `PreRenderKey`) oder `nullptr`; rendert nie. */
+    std::shared_ptr<const PreRendered> findPreRender (int slot, double pitchSemitones,
+                                                      double stretchFactor);
+
+    /** Wie `findPreRender()`, rendert (WSOLA, teuer) bei einem Fehlgriff. `nullptr`, wenn der Slot leer ist. */
+    std::shared_ptr<const PreRendered> renderPreRender (int slot, double pitchSemitones,
+                                                        double stretchFactor);
+
+    /** Kennung des geladenen Samples (Cache-Schluessel); leer, wenn der Slot leer ist. */
+    juce::String slotSampleId (int slot) const
+    {
+        return juce::isPositiveAndBelow (slot, KickState::kNumSlots) && buffers[(size_t) slot] != nullptr
+                   ? sampleIds[(size_t) slot]
+                   : juce::String();
+    }
+
+    /** Kapazitaet des Vorab-Caches (Eintraege). */
+    void setPreRenderCapacity (int maxEntries) { preRenderCache.setMaxEntries (maxEntries); }
+    int  preRenderCapacity() const noexcept { return preRenderCache.maxEntries(); }
+
     /** Wellenform eines Slots; `valid == false`, solange nichts geladen ist. */
     const SampleEnvelope& envelope (int slot) const noexcept;
 

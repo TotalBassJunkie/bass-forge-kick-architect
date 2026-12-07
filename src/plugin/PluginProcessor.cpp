@@ -2,6 +2,9 @@
 #include "plugin/PluginProcessor.h"
 #include "plugin/PluginEditor.h"
 
+#include <algorithm>
+#include <cmath>
+
 #include "core/FxChainIO.h"
 #include "core/ParameterRegistry.h"
 #include "core/Version.h"
@@ -45,11 +48,20 @@ PluginProcessor::PluginProcessor()
         for (int proxy = 0; proxy < FxParamBridge::kNumProxies; ++proxy)
             apvts.addParameterListener (FxParamBridge::parameterId (slot, proxy), this);
 
+    // N2 (KEY TRACK): der Timer laeuft immer (Tick ist ohne KEY-TRACK-Slots fast leer),
+    // damit auch Zustaende, die ein Host von einem anderen Thread einspielt, ihr
+    // Aufwaermen bekommen. Ohne Message-Thread (anderer Aufrufer) holt es der AsyncUpdater nach.
+    if (isKeyTrackThread())
+        ensureKeyTrackTimer();
+    else
+        triggerAsyncUpdate();
+
     log::i (juce::String (Version::productName) + " " + Version::get() + " gestartet");
 }
 
 PluginProcessor::~PluginProcessor()
 {
+    stopTimer();
     cancelPendingUpdate();
 
     const auto& registry = ParameterRegistry::get();
@@ -306,6 +318,15 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
 {
     juce::ScopedNoDenormals noDenormals;
 
+    // KEY TRACK: Lebensdauer-Takt der Plaene. Nur `processBlock()` zaehlt (nicht der
+    // Offline-Renderer, der den Renderer unter Suspend vom Message-Thread aus treibt).
+    struct BlockScope
+    {
+        explicit BlockScope (KeyPlanHandoff& h) noexcept : handoff (h) { handoff.enterBlock(); }
+        ~BlockScope() { handoff.leaveBlock(); }
+        KeyPlanHandoff& handoff;
+    } blockScope (renderer.keyTrackHandoff());
+
     // Nur den Ausgangsbus beschreiben. Mit aktivem Sidechain traegt `buffer`
     // vorne die Eingangs- und danach die Ausgangskanaele; ein `clear()` auf dem
     // ganzen Buffer wuerde den Detektor loeschen (B-146).
@@ -447,7 +468,15 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
                 if (fires)
                 {
                     renderUpTo (meta.samplePosition);
-                    renderer.noteOn();
+
+                    // N2 (KEY TRACK, Phase 2): die Stimmen uebernehmen den zur
+                    // Note passenden Eintrag ihres Plans (nur Zeigerwahl, kein
+                    // Rendering). Die Note geht per Atomic an den Message-Thread,
+                    // aber nur, wenn ueberhaupt ein Slot KEY-TRACK-gefuehrt ist.
+                    renderer.noteOn (note);
+
+                    if (keyTrackMask.load (std::memory_order_relaxed) != 0)
+                        keyNoteMailbox.publish (note);
                 }
             }
             else if (message.isNoteOff())
@@ -588,6 +617,8 @@ bool PluginProcessor::setSlotSample (int slot, const juce::File& file, juce::Str
     state.setSampleRoot (slot, assembler.detectSlotRoot (slot));
     extraState = state.toValueTree();
 
+    rebuildKeyTrackPlans (true);   // N2: neues Sample, neuer Grundton -> Plaene neu
+
     log::i ("Slot " + juce::String (slot) + " geladen: " + ref.fileName);
     return true;
 }
@@ -605,6 +636,8 @@ void PluginProcessor::clearSlotSample (int slot)
     extraState = state.toValueTree();
 
     assembler.clearSlot (slot, renderer);
+
+    rebuildKeyTrackPlans (true);
 }
 
 void PluginProcessor::applySlotSettings (int slot)
@@ -616,7 +649,15 @@ void PluginProcessor::applySlotSettings (int slot)
     ScopedAudioSuspend suspend (*this);
 
     // Der Zustand traegt die Parameterwerte (APVTS ist die Wahrheit).
-    assembler.applySlotSettings (slot, captureState(), renderer);
+    const auto state = captureState();
+    assembler.applySlotSettings (slot, state, renderer);
+
+    // N2: Das war der abschliessende Aufruf nach einem Reglerzug (oder Wechsel von
+    // Stretch-Modus/Slot-Parametern): die Voice steht wieder auf der Basis (ohne
+    // KEY-TRACK-Offset); die Plaene werden zum neuen Nutzer-Pitch/Stretch neu
+    // gebaut und das Aufwaermen laeuft im Timer an. Rendert hier nie. Der Zustand
+    // wird mitgegeben: ein Zugende liest den vollen Zustand genau einmal (M18).
+    rebuildKeyTrackPlans (false, &state);
 }
 
 void PluginProcessor::applySlotSettingsLive (int slot)
@@ -648,6 +689,8 @@ void PluginProcessor::applyAllSlotSettings()
 
     for (int slot = 0; slot < KickState::kNumSlots; ++slot)
         assembler.applySlotSettings (slot, state, renderer);
+
+    rebuildKeyTrackPlans (false, &state);
 }
 
 bool PluginProcessor::isSlotFilled (int slot) const
@@ -668,6 +711,8 @@ void PluginProcessor::setSlotRole (int slot, Role role)
     auto state = captureState();
     state.setRole (slot, role);
     extraState = state.toValueTree();
+
+    rebuildKeyTrackPlans (false);   // die Rolle bestimmt den Oktav-Angleich des Offsets
 }
 
 void PluginProcessor::setSlotLocked (int slot, bool shouldBeLocked)
@@ -688,6 +733,8 @@ void PluginProcessor::setSlotKeyTracked (int slot, bool shouldTrack)
     auto state = captureState();
     state.setKeyTracked (slot, shouldTrack);
     extraState = state.toValueTree();
+
+    rebuildKeyTrackPlans (false);
 }
 
 KeyStateHolder PluginProcessor::getKeyState() const
@@ -729,6 +776,8 @@ void PluginProcessor::setKeyMode (KeyChipMode mode)
     auto state = captureState();
     state.setKeyMode ((int) mode);
     extraState = state.toValueTree();
+
+    rebuildKeyTrackPlans (false);
 }
 
 void PluginProcessor::setKeyFixedRoot (int rootNote)
@@ -736,11 +785,341 @@ void PluginProcessor::setKeyFixedRoot (int rootNote)
     auto state = captureState();
     state.setKeyFixedRoot (rootNote);
     extraState = state.toValueTree();
+
+    rebuildKeyTrackPlans (false);
 }
 
 int PluginProcessor::getSlotRoot (int slot) const
 {
     return captureState().getSampleRoot (slot);
+}
+
+// ---------------------------------------------------------------------------
+// KEY TRACK, Phase 2 (N2): Plaene, Aufwaermen, Timer
+// ---------------------------------------------------------------------------
+namespace
+{
+    /** Gleiche Regel wie `KickAssembler::updatePreRender()`: nur dann ist ein WSOLA-Rendering noetig. */
+    bool needsPreRender (double effectivePitch, double stretch) noexcept
+    {
+        return std::abs (effectivePitch) > 1.0e-6 || std::abs (stretch - 1.0) > 1.0e-6;
+    }
+
+    /**
+     * Die Offsets, die das Aufwaermen abdeckt: ein Offset je Tonklasse (die
+     * zwoelf Noten der Oktave 4, dort greift kein Oktav-Angleich), die zuletzt
+     * gespielte Note zuerst. Das sind alle zwoelf moeglichen Transpositionen
+     * (-5..+6 Halbtoene); Noten in Extremlagen koennen durch den Oktav-Angleich
+     * weitere Offsets (+-12) ergeben, die erst beim ersten Anschlag nachgerendert werden.
+     */
+    std::vector<int> warmupOffsets (int root, Role role, int lastNote)
+    {
+        std::vector<int> offsets;
+
+        const auto add = [&offsets] (int offset)
+        {
+            if (std::find (offsets.begin(), offsets.end(), offset) == offsets.end())
+                offsets.push_back (offset);
+        };
+
+        if (lastNote >= 0)
+            add (KeyTracker::transpositionForPart (root, lastNote, role));
+
+        for (int pitchClass = 0; pitchClass < 12; ++pitchClass)
+            add (KeyTracker::transpositionForPart (root, 60 + pitchClass, role));
+
+        return offsets;
+    }
+} // namespace
+
+const SlotKeyPlan* PluginProcessor::getKeyTrackPlan (int slot) const noexcept
+{
+    if (! juce::isPositiveAndBelow (slot, KickState::kNumSlots))
+        return nullptr;
+
+    return renderer.keyTrackHandoff().current (slot);
+}
+
+int PluginProcessor::keyTrackWarmupPending() const noexcept
+{
+    int pending = 0;
+
+    for (const auto& ks : keySlots)
+        pending += (int) ks.warmQueue.size();
+
+    return pending;
+}
+
+void PluginProcessor::publishKeyTrackPlan (int slot)
+{
+    const auto& ks = keySlots[(size_t) slot];
+
+    auto plan = std::make_unique<SlotKeyPlan>();
+    plan->root    = ks.root;
+    plan->role    = ks.role;
+    plan->repitch = ks.repitch;
+    plan->rawFallback = ! ks.repitch && std::abs (ks.stretch - 1.0) <= 1.0e-6;
+    plan->entries = ks.entries;
+
+    renderer.keyTrackHandoff().publish (slot, std::move (plan));
+}
+
+bool PluginProcessor::isKeyTrackThread() noexcept
+{
+    const auto* manager = juce::MessageManager::getInstanceWithoutCreating();
+    return manager == nullptr || manager->isThisTheMessageThread();
+}
+
+void PluginProcessor::ensureKeyTrackTimer()
+{
+    if (! isTimerRunning())
+        if (auto* manager = juce::MessageManager::getInstanceWithoutCreating())
+            if (manager->isThisTheMessageThread())
+                startTimerHz (30);
+}
+
+void PluginProcessor::rebuildKeyTrackPlans (bool forceAll, const KickState* knownState)
+{
+    // Plaene, Warteschlangen und der Vorab-Cache gehoeren dem Message-Thread. Ein
+    // anderer Aufrufer (Host-Worker via setStateInformation) merkt nur vor; der
+    // Timer baut dann komplett neu.
+    if (! isKeyTrackThread())
+    {
+        keyTrackDirty.store (true, std::memory_order_release);
+        return;
+    }
+
+    // Hat der Aufrufer den Zustand schon gelesen, nicht noch einmal parsen.
+    std::optional<KickState> captured;
+
+    if (knownState == nullptr)
+        captured = captureState();
+
+    const KickState& state = knownState != nullptr ? *knownState : *captured;
+    auto& handoff = renderer.keyTrackHandoff();
+
+    std::uint32_t mask = 0;
+    int keepPitchSlots = 0;
+    std::vector<int> toRestore;
+
+    for (int slot = 0; slot < KickState::kNumSlots; ++slot)
+    {
+        auto& ks = keySlots[(size_t) slot];
+
+        const int root = KeyTracker::effectiveSlotRoot (state, slot);
+        const bool active = state.isKeyTracked (slot) && renderer.isSlotFilled (slot) && root >= 0;
+
+        if (! active)
+        {
+            if (ks.active)
+            {
+                handoff.publish (slot, nullptr);
+                toRestore.push_back (slot);   // Voice zurueck auf die Basis (ohne Offset)
+            }
+
+            ks = KeyTrackSlot {};
+            continue;
+        }
+
+        mask |= (std::uint32_t) 1 << slot;
+
+        const auto voice = KickAssembler::voiceSettingsForSlot (state, slot, assembler.slotLengthSeconds (slot));
+        const bool repitch = voice.mode == StretchMode::repitch;
+        const auto sampleId = assembler.slotSampleId (slot);
+
+        if (! repitch)
+            ++keepPitchSlots;
+
+        const bool unchanged = ks.active
+                               && ks.root == root
+                               && ks.role == state.getRole (slot)
+                               && ks.repitch == repitch
+                               && ks.userPitch == voice.pitchSemitones
+                               && ks.stretch == voice.stretchFactor
+                               && ks.sampleId == sampleId;
+
+        if (unchanged && ! forceAll)
+            continue;
+
+        ks.active    = true;
+        ks.root      = root;
+        ks.role      = state.getRole (slot);
+        ks.repitch   = repitch;
+        ks.userPitch = voice.pitchSemitones;
+        ks.stretch   = voice.stretchFactor;
+        ks.sampleId  = sampleId;
+        ks.entries.clear();
+        ks.warmQueue.clear();
+
+        // KEEP PITCH: Eintraege, die schon im Cache liegen, sofort uebernehmen
+        // (kein Rendern); den Rest legt der Timer nach und nach an.
+        if (! repitch)
+        {
+            for (const int offset : warmupOffsets (root, ks.role, lastNote.load()))
+            {
+                const double effective = juce::jlimit (-24.0, 24.0, ks.userPitch + (double) offset);
+
+                KeyPlanEntry entry;
+                entry.offset         = offset;
+                entry.effectivePitch = effective;
+
+                if (! needsPreRender (effective, ks.stretch))
+                {
+                    ks.entries.push_back (std::move (entry));   // Rohquelle, nichts zu rendern
+                    continue;
+                }
+
+                entry.data = assembler.findPreRender (slot, effective, ks.stretch);
+
+                if (entry.data != nullptr)
+                    ks.entries.push_back (std::move (entry));
+                else
+                    ks.warmQueue.push_back (offset);
+            }
+        }
+
+        publishKeyTrackPlan (slot);
+    }
+
+    keyTrackMask.store (mask, std::memory_order_relaxed);
+
+    // Kapazitaet: Basisbedarf 16 + je KEEP-PITCH-Slot alle zwoelf Transpositionen.
+    assembler.setPreRenderCapacity (16 + 12 * keepPitchSlots);
+
+    ensureKeyTrackTimer();
+
+    handoff.collect();
+
+    for (const int slot : toRestore)
+        applySlotSettings (slot);
+}
+
+bool PluginProcessor::renderKeyTrackEntry (int slot, int offset)
+{
+    auto& ks = keySlots[(size_t) slot];
+
+    if (! ks.active || ks.repitch)
+        return false;
+
+    for (const auto& existing : ks.entries)
+        if (existing.offset == offset)
+            return false;
+
+    KeyPlanEntry entry;
+    entry.offset         = offset;
+    entry.effectivePitch = juce::jlimit (-24.0, 24.0, ks.userPitch + (double) offset);
+
+    if (needsPreRender (entry.effectivePitch, ks.stretch))
+    {
+        entry.data = assembler.findPreRender (slot, entry.effectivePitch, ks.stretch);
+
+        if (entry.data == nullptr)
+            entry.data = assembler.renderPreRender (slot, entry.effectivePitch, ks.stretch);   // WSOLA, teuer
+
+        if (entry.data != nullptr && entry.data->buffer.getNumSamples() <= 0)
+            entry.data = nullptr;
+    }
+
+    ks.entries.push_back (std::move (entry));
+    return true;
+}
+
+bool PluginProcessor::fillKeyTrackMissesForNote (int note)
+{
+    bool added = false;
+
+    for (int slot = 0; slot < KickState::kNumSlots; ++slot)
+    {
+        auto& ks = keySlots[(size_t) slot];
+
+        if (! ks.active || ks.repitch)
+            continue;
+
+        const int offset = KeyTracker::transpositionForPart (ks.root, note, ks.role);
+
+        ks.warmQueue.erase (std::remove (ks.warmQueue.begin(), ks.warmQueue.end(), offset),
+                            ks.warmQueue.end());
+
+        if (renderKeyTrackEntry (slot, offset))
+        {
+            publishKeyTrackPlan (slot);
+            return true;   // ein Rendering je Tick; der Rest folgt im naechsten Tick
+        }
+    }
+
+    return added;
+}
+
+bool PluginProcessor::warmKeyTrackOne()
+{
+    for (int slot = 0; slot < KickState::kNumSlots; ++slot)
+    {
+        auto& ks = keySlots[(size_t) slot];
+
+        while (! ks.warmQueue.empty())
+        {
+            const int offset = ks.warmQueue.front();
+            ks.warmQueue.erase (ks.warmQueue.begin());
+
+            if (renderKeyTrackEntry (slot, offset))
+            {
+                publishKeyTrackPlan (slot);
+                return true;   // ein Rendering je Tick: kein UI-Haenger
+            }
+        }
+    }
+
+    return false;
+}
+
+void PluginProcessor::keyTrackTick()
+{
+    // Ein Rendering darf nie aus dem Timer herausfliegen (WSOLA/Allokation): loggen, weiter.
+    try
+    {
+        if (keyTrackDirty.exchange (false, std::memory_order_acq_rel))
+            rebuildKeyTrackPlans (true);
+
+        renderer.keyTrackHandoff().collect();
+
+        if (keyTrackMask.load (std::memory_order_relaxed) == 0)
+            return;
+
+        int note = -1;
+
+        if (keyNoteMailbox.poll (note, keyNoteSeen))
+            keyPendingNote = note;
+
+        // Hoechstens EIN Rendering je Tick; Noten-Fehlgriffe gehen dem Aufwaermen vor.
+        bool worked = false;
+
+        if (keyPendingNote >= 0)
+        {
+            worked = fillKeyTrackMissesForNote (keyPendingNote);
+
+            if (! worked)
+                keyPendingNote = -1;   // alles da (oder nichts mehr zu tun)
+        }
+
+        if (! worked)
+            warmKeyTrackOne();
+    }
+    catch (const std::exception& e)
+    {
+        log::w (juce::String ("keyTrackTick: ") + e.what());
+    }
+    catch (...)
+    {
+        log::w ("keyTrackTick: unbekannte Ausnahme");
+    }
+}
+
+void PluginProcessor::flushKeyTrackWarmup()
+{
+    for (int guard = 0; guard < 4096 && keyTrackWarmupPending() > 0; ++guard)
+        keyTrackTick();
+
+    renderer.keyTrackHandoff().collect();
 }
 
 int PluginProcessor::getNumFilledSlots() const
@@ -1266,6 +1645,9 @@ void PluginProcessor::applyState (const KickState& state)
         for (const auto& warning : warnings)
             log::d ("applyState: " + warning);
     }
+
+    // N2: Zustand ersetzt (Preset, Undo, Recall) -> KEY-TRACK-Plaene neu.
+    rebuildKeyTrackPlans (true);
 
     // Tempo aus dem Zustand an den Renderer: daraus ergibt sich die Kick-Laenge
     // fuer die Shaper-Huellkurve (B-147).

@@ -65,6 +65,7 @@ target_sources(BFKA_Tests PRIVATE
     KeyChipTests.cpp
     PhaseAlignTests.cpp
     KeyTrackTests.cpp
+    KeyTrackLiveTests.cpp
     StyleIOTests.cpp
     RobustnessTests.cpp
     StyleSidebarTests.cpp
@@ -102,6 +103,7 @@ target_sources(BFKA_Tests PRIVATE
     ../src/engine/PhaseAlign.cpp
     ../src/engine/KeyState.cpp
     ../src/engine/KeyTracker.cpp
+    ../src/engine/KeyTrackHandoff.cpp
     ../src/library/UserStyles.cpp
     ../src/library/analysis/KeyDetector.cpp
     ../src/library/analysis/AnalysisJob.cpp
