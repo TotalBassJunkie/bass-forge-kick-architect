@@ -247,6 +247,26 @@ TEST_CASE ("A11y: Slider-Stellvertreter reagiert auf Pfeiltasten", "[ui][a11y]")
     CHECK (area.valueText() == "2000 Hz");
 }
 
+TEST_CASE ("A11y: Slider-Stellvertreter laesst Ctrl/Alt+Pfeil durch", "[ui][a11y]")
+{
+    JuceGuiScope gui;
+
+    double stored = 100.0;
+
+    ui::AccessibleValueArea::Spec spec;
+    spec.title    = "Test value";
+    spec.minValue = 20.0;
+    spec.maxValue = 2000.0;
+    spec.get      = [&] { return stored; };
+    spec.set      = [&] (double v) { stored = v; };
+
+    ui::AccessibleValueArea area (spec);
+
+    CHECK_FALSE (area.keyPressed (juce::KeyPress (juce::KeyPress::rightKey, juce::ModifierKeys::commandModifier, 0)));
+    CHECK_FALSE (area.keyPressed (juce::KeyPress (juce::KeyPress::leftKey, juce::ModifierKeys::altModifier, 0)));
+    CHECK (stored == Catch::Approx (100.0));
+}
+
 TEST_CASE ("A11y: Overlays sind benannte Gruppen", "[ui][a11y][overlay]")
 {
     JuceGuiScope gui;

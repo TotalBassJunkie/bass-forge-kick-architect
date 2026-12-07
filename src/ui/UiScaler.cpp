@@ -48,7 +48,8 @@ int UiScaler::previousPercent() const noexcept
 
 juce::Rectangle<int> UiScaler::windowBoundsFor (int percent)
 {
-    const auto factor = (double) percent / 100.0;
+    // Gleiches 10-%-Raster wie scaleFactor/applyTo, sonst passen Fenster und Transform nicht.
+    const auto factor = (double) normalizePercent (percent) / 100.0;
 
     const auto w = (int) std::lround ((double) kDesignWidth * factor);
     const auto h = (int) std::lround ((double) kDesignHeight * factor);

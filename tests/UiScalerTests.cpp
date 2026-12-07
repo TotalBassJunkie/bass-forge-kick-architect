@@ -80,6 +80,15 @@ TEST_CASE ("Scaler: Fenstergroesse", "[ui][scaler]")
     REQUIRE (b2.getWidth() == 2 * UiScaler::kDesignWidth);
 }
 
+TEST_CASE ("Scaler: Fenstergroesse nutzt das 10-%-Raster", "[ui][scaler]")
+{
+    JuceGuiScope gui;
+
+    // Wie scaleFactor/applyTo: 75 % rastet auf 80 %, sonst passen Fenster und Transform nicht.
+    REQUIRE (UiScaler::windowBoundsFor (75) == UiScaler::windowBoundsFor (80));
+    REQUIRE (UiScaler::windowBoundsFor (50) == UiScaler::windowBoundsFor (UiScaler::kMinPercent));
+}
+
 TEST_CASE ("Scaler: Lesbarkeit im erlaubten Bereich", "[ui][scaler]")
 {
     JuceGuiScope gui;

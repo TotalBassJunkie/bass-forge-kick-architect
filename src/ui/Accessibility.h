@@ -94,6 +94,10 @@ public:
 
     bool keyPressed (const juce::KeyPress& key) override
     {
+        // Ctrl/Alt/Cmd+Pfeil gehoeren dem Host/Editor, nicht dem Stellvertreter.
+        if (key.getModifiers().isCommandDown() || key.getModifiers().isAltDown())
+            return false;
+
         int direction = 0;
 
         if (key.isKeyCode (juce::KeyPress::rightKey) || key.isKeyCode (juce::KeyPress::upKey))
