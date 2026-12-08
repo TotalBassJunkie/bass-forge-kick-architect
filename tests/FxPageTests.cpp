@@ -148,7 +148,7 @@ TEST_CASE ("Editor: KICK-Seite und FX-Seite werden gebaut und gezeichnet", "[ui]
     proc.prepareToPlay (48000.0, 128);
 
     FxChain chain;
-    chain.modules.push_back (makeModule ("multiband"));
+    chain.modules.push_back (makeModule ("ott"));
     proc.setFxChain (chain);
 
     std::unique_ptr<juce::AudioProcessorEditor> editor (proc.createEditor());
