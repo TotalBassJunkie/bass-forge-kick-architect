@@ -131,7 +131,31 @@ void KickVisualizer::refresh()
 {
     ++refreshCounter;
 
-    snapshot   = proc.captureState();
+    // Version zuerst lesen: aendert sich der Zustand zwischen Lesen und Capture,
+    // ist der Snapshot neuer als die Version und der naechste Tick liest einmal zu viel.
+    const auto version = proc.getStateVersion();
+
+    if (! haveSnapshot || version != snapshotVersion)
+    {
+        snapshot        = proc.captureState();
+        snapshotVersion = version;
+        haveSnapshot    = true;
+    }
+
+    kickLength = juce::jmax (0.05, proc.getKickLengthSeconds());
+    beatLength = juce::jmax (0.02, proc.getBeatLengthSeconds());
+
+    repaint();
+}
+
+void KickVisualizer::refresh (const KickState& knownState, std::uint32_t knownVersion)
+{
+    ++refreshCounter;
+
+    snapshot        = knownState;
+    snapshotVersion = knownVersion;
+    haveSnapshot    = true;
+
     kickLength = juce::jmax (0.05, proc.getKickLengthSeconds());
     beatLength = juce::jmax (0.02, proc.getBeatLengthSeconds());
 
@@ -1032,29 +1056,71 @@ void KickPage::refreshKeyChip (const KeyStateHolder& fresh)
 
 void KickPage::syncFromProcessor()
 {
-    const auto state = proc.captureState();
+    syncImpl (true);
+}
 
-    // KEY-Chip aus demselben Zustand: deckt Editor-Oeffnen, Sample laden/leeren,
-    // KEY-TRACK-Schalter, Preset-Laden und Undo/Redo ab, ohne weiteres captureState().
-    refreshKeyChip (KeyStateHolder::fromState (state));
+bool KickPage::syncIfChanged()
+{
+    return syncImpl (false);
+}
 
-    for (auto& card : cards)
-        if (card != nullptr)
-            card->refresh (state);
+bool KickPage::syncImpl (bool force)
+{
+    // Version zuerst: ein Schreiber zwischen Version und Capture erhoeht sie erneut,
+    // der naechste Tick liest dann einmal zu viel (nie zu wenig).
+    const auto version = proc.getStateVersion();
+    const auto mustRead = force || ! hasSynced || version != syncedVersion;
 
-    if (vis != nullptr)
-        vis->refresh();
+    if (mustRead)
+    {
+        const auto state = proc.captureState();
+
+        // KEY-Chip aus demselben Zustand: deckt Editor-Oeffnen, Sample laden/leeren,
+        // KEY-TRACK-Schalter, Preset-Laden und Undo/Redo ab, ohne weiteres captureState().
+        refreshKeyChip (KeyStateHolder::fromState (state));
+
+        for (auto& card : cards)
+            if (card != nullptr)
+                card->refresh (state);
+
+        // Der Visualiser nutzt den gelesenen Zustand mit (kein zweites captureState()).
+        if (vis != nullptr)
+            vis->refresh (state, version);
+
+        syncedVersion = version;
+        hasSynced     = true;
+
+        shownHostBpm = proc.hostBpm();
+        bpmBar.setValue (proc.getBpm(), juce::dontSendNotification);
+        bpmBar.repaint();
+    }
+    else
+    {
+        // Nichts geaendert: der Visualiser liest nur Laengen und zeichnet (kein captureState()).
+        if (vis != nullptr)
+            vis->refresh();
+
+        // FOLLOW DAW: das Host-Tempo aendert den Zustand nicht, nur das wirksame BPM.
+        const auto hostBpm = proc.hostBpm();
+
+        if (hostBpm != shownHostBpm)
+        {
+            shownHostBpm = hostBpm;
+            bpmBar.setValue (proc.getBpm(), juce::dontSendNotification);
+            bpmBar.repaint();
+        }
+    }
 
     visualizerDirty = false;
 
-    bpmBar.setValue (proc.getBpm(), juce::dontSendNotification);
-    bpmBar.repaint();
-
+    // Billig und ohne Zustand: MASTER (APVTS-Rohwert), Werkzeugleiste, Neuzeichnen.
     masterBar.setValue (paramValue (proc, "master_vol"), juce::dontSendNotification);
     masterBar.repaint();
 
     updateToolbarLook();
     repaint();
+
+    return mustRead;
 }
 
 void KickPage::timerCallback()
@@ -1071,7 +1137,7 @@ void KickPage::timerCallback()
         repaint (statusArea);
     }
 
-    syncFromProcessor();
+    syncIfChanged();
 
     if (loopEnabled)
     {

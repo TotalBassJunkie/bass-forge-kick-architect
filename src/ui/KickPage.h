@@ -64,8 +64,15 @@ public:
 
     void paint (juce::Graphics& g) override;
 
-    /** Liest Zustand, Huellen und Laengen neu (Message-Thread). */
+    /**
+     * Liest Huellen und Laengen neu (Message-Thread). Den Zustand liest der
+     * Visualiser nur, wenn sich `PluginProcessor::getStateVersion()` seit seinem
+     * letzten Lesen geaendert hat (er braucht daraus nur die Rollen).
+     */
     void refresh();
+
+    /** Wie `refresh()`, mit einem vom Aufrufer bereits gelesenen Zustand (kein zweites `captureState()`). */
+    void refresh (const KickState& knownState, std::uint32_t knownVersion);
 
     /** Anzahl der bisherigen `refresh()`-Aufrufe (Diagnose/Test, M18). */
     int refreshCount() const noexcept { return refreshCounter; }
@@ -111,6 +118,11 @@ private:
 
     /** Zwischengespeicherter Zustand (nicht bei jedem Repaint neu lesen). */
     KickState snapshot;
+
+    /** Zustandsversion, zu der `snapshot` gehoert (nur gueltig, wenn `haveSnapshot`). */
+    std::uint32_t snapshotVersion = 0;
+    bool          haveSnapshot    = false;
+
     double    kickLength = 1.0;
     double    beatLength = 0.4;
 
@@ -146,8 +158,17 @@ public:
     void paint (juce::Graphics& g) override;
     void resized() override;
 
-    /** Liest Slots, BPM und Status neu (nach Presetwechsel, Demo-Kick, ...). */
+    /** Liest Slots, BPM und Status neu - immer, mit genau einem `captureState()` (nach Presetwechsel, Demo-Kick, ...). */
     void syncFromProcessor();
+
+    /**
+     * Der Timer-Tick (M18): liest den Zustand nur, wenn sich
+     * `PluginProcessor::getStateVersion()` seit dem letzten Lesen geaendert hat
+     * (oder die Seite noch nie gelesen hat). Ohne Aenderung bleiben nur die
+     * billigen Teile pro Tick (Visualiser-Laengen/Neuzeichnen, MASTER, Host-BPM).
+     * Liefert true, wenn der Zustand gelesen wurde.
+     */
+    bool syncIfChanged();
 
     /** Statuszeile setzen (`isError` faerbt rot). */
     void setStatus (const juce::String& text, bool isError = false);
@@ -211,6 +232,14 @@ private:
 
     /** Startet die Ablaufanzeige im Visualiser (bei Trigger/Play). */
     void pulseVisualizer();
+
+    /** Gemeinsamer Kern von `syncFromProcessor()` (force) und `syncIfChanged()`. */
+    bool syncImpl (bool force);
+
+    /** Zustandsversion beim letzten Lesen (nur gueltig, wenn `hasSynced`) und zuletzt angezeigtes Host-Tempo. */
+    std::uint32_t syncedVersion = 0;
+    bool          hasSynced     = false;
+    double        shownHostBpm  = 0.0;
 
     juce::Rectangle<int> transportArea;
     juce::Rectangle<int> visualizerArea;

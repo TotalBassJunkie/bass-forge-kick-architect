@@ -685,13 +685,15 @@ TEST_CASE ("KICK-Seite: KEY-Chip-Aktualisierung liest den Zustand nicht zusaetzl
     KickPage page (proc);
     page.syncFromProcessor();
 
-    // Kosten des Visualisers allein (er liest den Zustand selbst).
+    // Kosten des Visualisers allein: er liest den Zustand nur bei geaenderter
+    // Zustandsversion (seit dem Sync oben unveraendert -> kein Lesen).
     const auto visBefore = proc.getCaptureStateCount();
     page.visualizer().refresh();
     const auto visCost = proc.getCaptureStateCount() - visBefore;
+    CHECK (visCost == 0);
 
-    // Ein Tick (syncFromProcessor) = ein eigenes Lesen + Visualiser. Der Chip
-    // nutzt den gelesenen Zustand mit, statt getKeyState()/captureState() zu rufen.
+    // Ein erzwungener Sync (syncFromProcessor) = genau ein Lesen. Chip, Karten und
+    // Visualiser nutzen den gelesenen Zustand mit, statt getKeyState()/captureState() zu rufen.
     const auto before = proc.getCaptureStateCount();
     page.syncFromProcessor();
     CHECK (proc.getCaptureStateCount() - before == 1 + visCost);
@@ -701,6 +703,138 @@ TEST_CASE ("KICK-Seite: KEY-Chip-Aktualisierung liest den Zustand nicht zusaetzl
     renderOnce (page, 1180, 720);
     page.keyChipView()->repaint();
     CHECK (proc.getCaptureStateCount() == beforePaint);
+}
+
+// M18: Der Timer-Tick liest den Zustand nur bei geaenderter Zustandsversion.
+TEST_CASE ("KICK-Seite: Timer-Ticks ohne Aenderung lesen den Zustand nie (Zustandsversion)",
+           "[ui][kickpage][m18]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 128);
+
+    juce::String error;
+    REQUIRE (proc.setSlotSample (0, writeTestSample ("kick-version-idle.wav", 0.5), error));
+
+    KickPage page (proc);
+
+    const auto versionBefore = proc.getStateVersion();
+    const auto before        = proc.getCaptureStateCount();
+    const auto refreshesBefore = page.visualizer().refreshCount();
+
+    for (int i = 0; i < 50; ++i)
+    {
+        CHECK_FALSE (page.syncIfChanged());
+        proc.keyTrackTick();   // der Prozessor-Timer laeuft mit: darf die Version nicht anheben
+    }
+
+    CHECK (proc.getCaptureStateCount() == before);
+    CHECK (proc.getStateVersion() == versionBefore);
+
+    // Die billigen Teile laufen weiter je Tick (Visualiser: Laengen und Neuzeichnen).
+    CHECK (page.visualizer().refreshCount() == refreshesBefore + 50);
+
+    // Reines Zeichnen liest ebenfalls nichts.
+    renderOnce (page, 1180, 720);
+    CHECK (proc.getCaptureStateCount() == before);
+}
+
+TEST_CASE ("KICK-Seite: nach jeder Aenderungsart liest der naechste Tick genau einmal und die UI folgt",
+           "[ui][kickpage][m18]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 128);
+
+    juce::String error;
+    REQUIRE (proc.setSlotSample (0, writeTestSample ("kick-version-base.wav", 0.5), error));
+
+    KickPage page (proc);
+
+    // Ein Tick: wie viele Zustandslesungen hat er gekostet? Der zweite Tick danach kostet 0.
+    const auto tickCost = [&]
+    {
+        const auto before = proc.getCaptureStateCount();
+        page.syncIfChanged();
+        return proc.getCaptureStateCount() - before;
+    };
+
+    const auto expectOneRead = [&]
+    {
+        CHECK (tickCost() == 1);
+        CHECK (tickCost() == 0);
+    };
+
+    // 1) Sample zuweisen (Slot 1, KEY TRACK an, A440): Karte und KEY-Chip folgen.
+    auto* card1 = page.getSlotCard (1);
+    REQUIRE (card1 != nullptr);
+    CHECK_FALSE (card1->hasSample());
+
+    proc.setSlotKeyTracked (1, true);
+    REQUIRE (proc.setSlotSample (1, writeTestSample ("kick-version-a440.wav", 0.5, 440.0), error));
+
+    expectOneRead();
+    CHECK (card1->hasSample());
+    CHECK (page.keyState().chipText() == "A");
+
+    // 2) KEY-TRACK-Schalter aus: der Chip zeigt, was eine frisch gelesene Seite zeigt.
+    proc.setSlotKeyTracked (1, false);
+    expectOneRead();
+    {
+        KickPage fresh (proc);
+        CHECK (page.keyState().chipText() == fresh.keyState().chipText());
+        CHECK (page.keyState().chipText() != "A");
+    }
+
+    // 3) Preset/applyState: Modus aus dem Zustand.
+    auto state = proc.captureState();
+    state.setKeyMode ((int) KeyChipMode::off);
+    proc.applyState (state);
+    expectOneRead();
+    CHECK (page.keyState().mode() == KeyChipMode::off);
+
+    // 4) Undo und Redo (ein Undo-Schritt um eine Modus-Aenderung).
+    proc.beginStateEdit ("Test");
+    proc.setKeyMode (KeyChipMode::autoDetect);
+    proc.endStateEdit();
+    expectOneRead();
+    CHECK (page.keyState().mode() == KeyChipMode::autoDetect);
+
+    REQUIRE (proc.undo());
+    expectOneRead();
+    CHECK (page.keyState().mode() == KeyChipMode::off);
+
+    REQUIRE (proc.redo());
+    expectOneRead();
+    CHECK (page.keyState().mode() == KeyChipMode::autoDetect);
+
+    // 5) Sample leeren.
+    proc.clearSlotSample (1);
+    expectOneRead();
+    CHECK_FALSE (card1->hasSample());
+
+    // 6) Host-Automation von l0_vol (kein Editor-Zug): der Regler folgt nach einem Tick.
+    auto* card0 = page.getSlotCard (0);
+    REQUIRE (card0 != nullptr);
+    auto* volSlider = dynamic_cast<juce::Slider*> (card0->findChildWithID ("l0_vol"));
+    REQUIRE (volSlider != nullptr);
+
+    auto* volParam = proc.parameters().getParameter ("l0_vol");
+    REQUIRE (volParam != nullptr);
+
+    const auto sliderBefore = volSlider->getValue();
+    const float target = std::abs ((float) sliderBefore - 0.2f) > 0.05f ? 0.2f : 0.7f;
+    volParam->setValueNotifyingHost (target);
+
+    expectOneRead();
+    CHECK_THAT (volSlider->getValue(), WithinAbs ((double) readNormalised (proc, "l0_vol"), 1.0e-3));
+    CHECK_THAT (volSlider->getValue(), WithinAbs ((double) target, 1.0e-3));
+
+    // 7) BPM-Setzen aendert den Zustand.
+    proc.setBpm (128.0);
+    expectOneRead();
 }
 
 // H1-Rest: Ein PITCH-/STRETCH-Zug rendert nicht je Schritt per WSOLA, sondern

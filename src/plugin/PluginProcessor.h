@@ -259,6 +259,16 @@ public:
     /** Wie oft `captureState()` seit dem Start lief (Diagnose/Test, M18). */
     int getCaptureStateCount() const noexcept { return captureStateCounter.load(); }
 
+    /**
+     * Zustandsversion (M18): waechst bei jeder Aenderung, die die KICK-Seite
+     * zeigt - Schreibzugriffe auf den Nicht-Parameter-Zustand (Samples, Rollen,
+     * Locks, KEY, BPM, FX-Kette, Preset/Undo/Recall), Slot-Parameter (auch
+     * Host-Automation) und das Anwenden der Slot-Einstellungen. Die UI liest
+     * `captureState()` nur, wenn sich der Wert seit ihrem letzten Lesen geaendert
+     * hat. Lesen und Erhoehen sind atomar und damit auf jedem Thread erlaubt.
+     */
+    std::uint32_t getStateVersion() const noexcept { return stateVersion.load (std::memory_order_acquire); }
+
     /** Wie `applySlotSettings()`, fuer alle zwoelf Slots. */
     void applyAllSlotSettings();
 
@@ -592,6 +602,14 @@ private:
 
     /** Zaehler fuer Diagnose/Tests; `captureState()` ist const. */
     mutable std::atomic<int> captureStateCounter { 0 };
+
+    /** Siehe `getStateVersion()`. Realtime-sicher zu erhoehen. */
+    std::atomic<std::uint32_t> stateVersion { 1 };
+
+    void bumpStateVersion() noexcept { stateVersion.fetch_add (1, std::memory_order_release); }
+
+    /** Schreibt den Gesamtzustand in `extraState` und erhoeht die Zustandsversion. */
+    void commitExtraState (const KickState& state);
 
     KickRenderer     renderer;
     FxChainProcessor fxChain;

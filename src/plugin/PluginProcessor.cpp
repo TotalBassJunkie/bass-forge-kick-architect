@@ -274,6 +274,12 @@ bool PluginProcessor::exportKickToFile (const juce::File& file, juce::String& er
     return WavWriter::write (file, rendered.buffer, rate, 24, error);
 }
 
+void PluginProcessor::commitExtraState (const KickState& state)
+{
+    extraState = state.toValueTree();
+    bumpStateVersion();
+}
+
 void PluginProcessor::beginStateEdit (const juce::String& name)
 {
     undoHistory.beginEdit (name, captureState());
@@ -615,7 +621,7 @@ bool PluginProcessor::setSlotSample (int slot, const juce::File& file, juce::Str
     auto state = captureState();
     state.setSample (slot, ref);
     state.setSampleRoot (slot, -1);   // der alte Grundton gehoert zum alten Sample
-    extraState = state.toValueTree();
+    commitExtraState (state);
 
     juce::StringArray warnings;
     const auto ok = assembler.loadOneSlot (slot, state, contentRoot, renderer, warnings);
@@ -636,7 +642,7 @@ bool PluginProcessor::setSlotSample (int slot, const juce::File& file, juce::Str
     // auf dezimiertem Block) und laeuft hier auf dem Message-Thread. -1 heisst
     // "nichts belastbar erkannt".
     state.setSampleRoot (slot, assembler.detectSlotRoot (slot));
-    extraState = state.toValueTree();
+    commitExtraState (state);
 
     rebuildKeyTrackPlans (true);   // N2: neues Sample, neuer Grundton -> Plaene neu
 
@@ -657,7 +663,7 @@ void PluginProcessor::clearSlotSample (int slot)
 
     auto state = captureState();
     state.clearSample (slot);
-    extraState = state.toValueTree();
+    commitExtraState (state);
 
     assembler.clearSlot (slot, renderer);
     republishCheapFromRenderer (slot);
@@ -675,6 +681,7 @@ void PluginProcessor::applySlotSettings (int slot)
 
     // Dieser Aufruf deckt eine ausstehende Automation des Slots ab (vor dem Lesen loeschen:
     // ein spaeterer Wert setzt das Bit neu).
+    bumpStateVersion();
     slotAutomationDirty.fetch_and (~((std::uint32_t) 1 << slot), std::memory_order_acq_rel);
     cheapAutomationDirty.fetch_and (~((std::uint32_t) 1 << slot), std::memory_order_acq_rel);
     drainCheapSlotSettings();   // unter Suspend: nichts Aelteres darf das neue Schreiben ueberholen
@@ -710,6 +717,7 @@ void PluginProcessor::applySlotSettingsLive (int slot)
     light.stretchMode() = (StretchMode) (int) extraState.getProperty ("stretchMode", 0);
 
     // Die UI fuehrt diesen Slot gerade: kein zusaetzlicher Automations-Durchlauf.
+    bumpStateVersion();
     slotAutomationDirty.fetch_and (~((std::uint32_t) 1 << slot), std::memory_order_acq_rel);
     cheapAutomationDirty.fetch_and (~((std::uint32_t) 1 << slot), std::memory_order_acq_rel);
 
@@ -723,6 +731,7 @@ void PluginProcessor::applyAllSlotSettings()
 {
     ScopedAudioSuspend suspend (*this);
 
+    bumpStateVersion();
     slotAutomationDirty.store (0, std::memory_order_release);
     cheapAutomationDirty.store (0, std::memory_order_release);
     drainCheapSlotSettings();
@@ -755,7 +764,7 @@ void PluginProcessor::setSlotRole (int slot, Role role)
 
     auto state = captureState();
     state.setRole (slot, role);
-    extraState = state.toValueTree();
+    commitExtraState (state);
 
     rebuildKeyTrackPlans (false);   // die Rolle bestimmt den Oktav-Angleich des Offsets
 }
@@ -767,7 +776,7 @@ void PluginProcessor::setSlotLocked (int slot, bool shouldBeLocked)
 
     auto state = captureState();
     state.setLocked (slot, shouldBeLocked);
-    extraState = state.toValueTree();
+    commitExtraState (state);
 }
 
 void PluginProcessor::setSlotKeyTracked (int slot, bool shouldTrack)
@@ -777,7 +786,7 @@ void PluginProcessor::setSlotKeyTracked (int slot, bool shouldTrack)
 
     auto state = captureState();
     state.setKeyTracked (slot, shouldTrack);
-    extraState = state.toValueTree();
+    commitExtraState (state);
 
     rebuildKeyTrackPlans (false);
 }
@@ -791,7 +800,7 @@ void PluginProcessor::setKeyMode (KeyChipMode mode)
 {
     auto state = captureState();
     state.setKeyMode ((int) mode);
-    extraState = state.toValueTree();
+    commitExtraState (state);
 
     rebuildKeyTrackPlans (false);
 }
@@ -800,7 +809,7 @@ void PluginProcessor::setKeyFixedRoot (int rootNote)
 {
     auto state = captureState();
     state.setKeyFixedRoot (rootNote);
-    extraState = state.toValueTree();
+    commitExtraState (state);
 
     rebuildKeyTrackPlans (false);
 }
@@ -1137,6 +1146,7 @@ void PluginProcessor::publishCheapSlotSettings (int slot)
     jassert (isKeyTrackThread());   // Briefkasten: einziger Schreiber ist der Message-Thread
 
     // Nur die Parameter dieses Slots lesen (wie `applySlotSettingsLive`), kein captureState.
+    bumpStateVersion();
     KickState light;
     const auto prefix = "l" + juce::String (slot) + "_";
 
@@ -1168,6 +1178,10 @@ void PluginProcessor::republishCheapFromRenderer (int slot)
 {
     if (! juce::isPositiveAndBelow (slot, KickState::kNumSlots))
         return;
+
+    // Jeder Pfad, der Slot-Einstellungen in die Voice schreibt (Sample laden/leeren,
+    // applySlotSettings*, Recall), meldet hier den neuen Stand der Anzeige.
+    bumpStateVersion();
 
     const auto& v = renderer.slotSettings (slot);
 
@@ -1355,7 +1369,7 @@ void PluginProcessor::setBpm (double bpm)
 {
     auto state = captureState();
     state.setBpm (juce::jlimit (KickRenderer::kMinBpm, KickRenderer::kMaxBpm, bpm));
-    extraState = state.toValueTree();
+    commitExtraState (state);
 
     auto settings = renderer.renderSettings();
     settings.bpm = state.getBpm();
@@ -1659,6 +1673,9 @@ void PluginProcessor::parameterChanged (const juce::String& parameterID, float n
         if (pos > 1 && pos < parameterID.length() && parameterID[pos] == '_'
             && juce::isPositiveAndBelow (slot, KickState::kNumSlots))
         {
+            // Die KICK-Seite zeigt Slot-Parameter: Version erhoehen (atomar, Audio-Thread-tauglich).
+            bumpStateVersion();
+
             if (parameterID.endsWith ("_pitch") || parameterID.endsWith ("_stretch"))
             {
                 slotAutomationSeq[(size_t) slot].fetch_add (1, std::memory_order_relaxed);
@@ -1832,7 +1849,7 @@ void PluginProcessor::applyState (const KickState& state)
     drainCheapSlotSettings();   // Suspend aktiv; loadFromState schreibt die Voices direkt
 
     // Der komplette Zustand inklusive `<FxChain>`; danach die Engine bauen.
-    extraState = state.toValueTree();
+    commitExtraState (state);
 
     // Spiegel fuer den Audio-Thread (B-83b): `processBlock()` darf den Zustand
     // nicht lesen, weil `fromValueTree()` allokiert.
@@ -1959,6 +1976,7 @@ void PluginProcessor::storeFxChainInExtraState()
             extraState.removeChild (i, nullptr);
 
     extraState.appendChild (fxChainToValueTree (currentChain), nullptr);
+    bumpStateVersion();
 }
 
 FxModuleState* PluginProcessor::moduleStateFor (int slot) noexcept
