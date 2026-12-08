@@ -74,8 +74,22 @@ public:
     /** Wie `refresh()`, mit einem vom Aufrufer bereits gelesenen Zustand (kein zweites `captureState()`). */
     void refresh (const KickState& knownState, std::uint32_t knownVersion);
 
+    /**
+     * Der billige Timer-Tick ohne neue Zustandsversion: liest Laengen (und bei
+     * Bedarf den Zustand) und zeichnet nur neu, wenn sich etwas Sichtbares
+     * geaendert hat - Zustand, Kick-/Beat-Laenge oder die laufende Ablaufanzeige
+     * (auch einmal beim Ende, damit die Nadel verschwindet).
+     */
+    void refreshIfChanged();
+
     /** Anzahl der bisherigen `refresh()`-Aufrufe (Diagnose/Test, M18). */
     int refreshCount() const noexcept { return refreshCounter; }
+
+    /** Zeichnet den Visualiser neu und zaehlt die Anforderung (Diagnose/Test). */
+    void requestRepaint();
+
+    /** Anzahl der Neuzeichnen-Anforderungen dieses Visualisers (Diagnose/Test). */
+    int repaintRequestCount() const noexcept { return repaintRequests; }
 
     void     setViewMode (ViewMode newMode);
     ViewMode viewMode() const noexcept { return mode; }
@@ -113,6 +127,9 @@ private:
     /** Summenhuelle ueber das Fenster [0, kickLength] in `sumCurve`. */
     void buildSumCurve();
 
+    /** Gemeinsamer Kern von `refresh()` (force) und `refreshIfChanged()`. */
+    void refreshImpl (bool force);
+
     PluginProcessor& proc;
     ViewMode mode = ViewMode::parts;
 
@@ -132,7 +149,11 @@ private:
     /** Startzeit der Ablaufanzeige (0 = ruht). */
     double flashStartMs = 0.0;
 
-    int refreshCounter = 0;
+    int refreshCounter  = 0;
+    int repaintRequests = 0;
+
+    /** War die Ablaufanzeige beim letzten Refresh aktiv? (Ende einmal zeichnen) */
+    bool wasAnimating = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (KickVisualizer)
 };
@@ -211,6 +232,15 @@ public:
     /** Wartet ein Visualiser-Refresh auf den naechsten Tick? (Diagnose/Test) */
     bool hasPendingVisualizerRefresh() const noexcept { return visualizerDirty; }
 
+    /**
+     * Neuzeichnen-Anforderungen der Seite selbst (Diagnose/Test). `full` zaehlt
+     * die ganze Seite (nur bei neuer Zustandsversion/erzwungenem Sync), `area`
+     * Teilbereiche (Statuszeile, Transport). Kinder, die sich selbst zeichnen,
+     * zaehlen nicht mit.
+     */
+    int fullRepaintRequestCount() const noexcept { return fullRepaintRequests; }
+    int areaRepaintRequestCount() const noexcept { return areaRepaintRequests; }
+
 private:
     void timerCallback() override;
 
@@ -235,6 +265,18 @@ private:
 
     /** Gemeinsamer Kern von `syncFromProcessor()` (force) und `syncIfChanged()`. */
     bool syncImpl (bool force);
+
+    /** Neuzeichnen der ganzen Seite bzw. eines Bereichs (zaehlt fuer die Diagnose). */
+    void requestFullRepaint();
+    void requestAreaRepaint (juce::Rectangle<int> area);
+
+    /** Text der Statuszeile ohne Meldung: links Belegung, rechts Laenge und Latenz. */
+    struct StatusSummary { juce::String left, right; };
+    StatusSummary currentSummary() const;
+
+    StatusSummary shownSummary;
+    int fullRepaintRequests = 0;
+    int areaRepaintRequests = 0;
 
     /** Zustandsversion beim letzten Lesen (nur gueltig, wenn `hasSynced`) und zuletzt angezeigtes Host-Tempo. */
     std::uint32_t syncedVersion = 0;

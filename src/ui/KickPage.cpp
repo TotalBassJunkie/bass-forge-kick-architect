@@ -52,6 +52,16 @@ namespace
         return desc->toEngineering (paramValue (proc, id));
     }
 
+    /** Setzt den Wert ohne Benachrichtigung; zeichnet den Balken nur, wenn sich der Wert aendert. */
+    void setBarValue (ValueBar& bar, double value)
+    {
+        const auto before = bar.getValue();
+        bar.setValue (value, juce::dontSendNotification);
+
+        if (bar.getValue() != before)
+            bar.repaint();
+    }
+
     /** Timer mit Callback: haelt die Ablaufanzeige fluessig, ohne die Seite neu zu lesen. */
     class LambdaTimer final : public juce::Timer
     {
@@ -127,9 +137,27 @@ KickVisualizer::KickVisualizer (PluginProcessor& processor)
     refresh();
 }
 
+void KickVisualizer::requestRepaint()
+{
+    ++repaintRequests;
+    repaint();
+}
+
 void KickVisualizer::refresh()
 {
+    refreshImpl (true);
+}
+
+void KickVisualizer::refreshIfChanged()
+{
+    refreshImpl (false);
+}
+
+void KickVisualizer::refreshImpl (bool force)
+{
     ++refreshCounter;
+
+    auto changed = force;
 
     // Version zuerst lesen: aendert sich der Zustand zwischen Lesen und Capture,
     // ist der Snapshot neuer als die Version und der naechste Tick liest einmal zu viel.
@@ -140,12 +168,28 @@ void KickVisualizer::refresh()
         snapshot        = proc.captureState();
         snapshotVersion = version;
         haveSnapshot    = true;
+        changed         = true;
     }
 
-    kickLength = juce::jmax (0.05, proc.getKickLengthSeconds());
-    beatLength = juce::jmax (0.02, proc.getBeatLengthSeconds());
+    const auto newKickLength = juce::jmax (0.05, proc.getKickLengthSeconds());
+    const auto newBeatLength = juce::jmax (0.02, proc.getBeatLengthSeconds());
 
-    repaint();
+    if (newKickLength != kickLength || newBeatLength != beatLength)
+        changed = true;
+
+    kickLength = newKickLength;
+    beatLength = newBeatLength;
+
+    // Die Nadel bewegt sich, solange sie laeuft; ihr Ende zeichnet einmal nach.
+    const auto animating = isAnimating();
+
+    if (animating || animating != wasAnimating)
+        changed = true;
+
+    wasAnimating = animating;
+
+    if (changed)
+        requestRepaint();
 }
 
 void KickVisualizer::refresh (const KickState& knownState, std::uint32_t knownVersion)
@@ -156,10 +200,11 @@ void KickVisualizer::refresh (const KickState& knownState, std::uint32_t knownVe
     snapshotVersion = knownVersion;
     haveSnapshot    = true;
 
-    kickLength = juce::jmax (0.05, proc.getKickLengthSeconds());
-    beatLength = juce::jmax (0.02, proc.getBeatLengthSeconds());
+    kickLength   = juce::jmax (0.05, proc.getKickLengthSeconds());
+    beatLength   = juce::jmax (0.02, proc.getBeatLengthSeconds());
+    wasAnimating = isAnimating();
 
-    repaint();
+    requestRepaint();
 }
 
 void KickVisualizer::setViewMode (ViewMode newMode)
@@ -168,13 +213,14 @@ void KickVisualizer::setViewMode (ViewMode newMode)
         return;
 
     mode = newMode;
-    repaint();
+    requestRepaint();
 }
 
 void KickVisualizer::flashFromNow()
 {
     flashStartMs = juce::Time::getMillisecondCounterHiRes();
-    repaint();
+    wasAnimating = true;
+    requestRepaint();
 }
 
 float KickVisualizer::playheadPosition() const
@@ -883,7 +929,7 @@ KickPage::KickPage (PluginProcessor& processor)
         // M18: das Tempo sofort setzen, den Visualiser erst im naechsten Tick lesen.
         proc.setBpm (bpmBar.getValue());
         visualizerDirty = true;
-        repaint (transportArea);
+        requestAreaRepaint (transportArea);
     };
     addAndMakeVisible (bpmBar);
 
@@ -919,12 +965,12 @@ KickPage::KickPage (PluginProcessor& processor)
 
         if (vis->isAnimating())
         {
-            vis->repaint();
+            vis->requestRepaint();
         }
         else
         {
             playheadTimer->stopTimer();
-            vis->repaint();
+            vis->requestRepaint();
         }
     };
 
@@ -1011,7 +1057,7 @@ void KickPage::setStatus (const juce::String& text, bool isError)
     statusText    = text;
     statusIsError = isError;
     statusSetMs   = juce::Time::getMillisecondCounterHiRes ();
-    repaint (statusArea);
+    requestAreaRepaint (statusArea);
 }
 
 void KickPage::setLoopEnabled (bool shouldLoop)
@@ -1054,6 +1100,25 @@ void KickPage::refreshKeyChip (const KeyStateHolder& fresh)
         keyChip->repaint();
 }
 
+void KickPage::requestFullRepaint()
+{
+    ++fullRepaintRequests;
+    repaint();
+}
+
+void KickPage::requestAreaRepaint (juce::Rectangle<int> area)
+{
+    ++areaRepaintRequests;
+    repaint (area);
+}
+
+KickPage::StatusSummary KickPage::currentSummary() const
+{
+    return { juce::String (proc.getNumFilledSlots()) + " / 12 SLOTS BELEGT",
+             "KICK " + juce::String (proc.getKickLengthSeconds() * 1000.0, 0) + " MS"
+                 + "     LATENZ " + juce::String (proc.getLatencySamples()) + " SMP" };
+}
+
 void KickPage::syncFromProcessor()
 {
     syncImpl (true);
@@ -1091,14 +1156,14 @@ bool KickPage::syncImpl (bool force)
         hasSynced     = true;
 
         shownHostBpm = proc.hostBpm();
-        bpmBar.setValue (proc.getBpm(), juce::dontSendNotification);
-        bpmBar.repaint();
+        setBarValue (bpmBar, proc.getBpm());
     }
     else
     {
-        // Nichts geaendert: der Visualiser liest nur Laengen und zeichnet (kein captureState()).
+        // Nichts geaendert: der Visualiser liest nur Laengen und zeichnet nur bei
+        // sichtbarer Aenderung oder laufender Ablaufanzeige (kein captureState()).
         if (vis != nullptr)
-            vis->refresh();
+            vis->refreshIfChanged();
 
         // FOLLOW DAW: das Host-Tempo aendert den Zustand nicht, nur das wirksame BPM.
         const auto hostBpm = proc.hostBpm();
@@ -1106,19 +1171,28 @@ bool KickPage::syncImpl (bool force)
         if (hostBpm != shownHostBpm)
         {
             shownHostBpm = hostBpm;
-            bpmBar.setValue (proc.getBpm(), juce::dontSendNotification);
-            bpmBar.repaint();
+            setBarValue (bpmBar, proc.getBpm());
         }
     }
 
     visualizerDirty = false;
 
-    // Billig und ohne Zustand: MASTER (APVTS-Rohwert), Werkzeugleiste, Neuzeichnen.
-    masterBar.setValue (paramValue (proc, "master_vol"), juce::dontSendNotification);
-    masterBar.repaint();
-
+    // Billig und ohne Zustand: MASTER (APVTS-Rohwert) und Werkzeugleiste. Die
+    // Balken und Schalter zeichnen sich bei geaendertem Wert selbst neu.
+    setBarValue (masterBar, paramValue (proc, "master_vol"));
     updateToolbarLook();
-    repaint();
+
+    // Die Seite selbst zeigt nur Hintergrund und Statuszeile. Ganz neu zeichnen
+    // nur, wenn der Zustand gelesen wurde (neue Version oder erzwungen); sonst
+    // hoechstens die Statuszeile, und nur wenn sich ihr Text geaendert hat.
+    const auto summary = currentSummary();
+    const auto summaryChanged = summary.left != shownSummary.left || summary.right != shownSummary.right;
+    shownSummary = summary;
+
+    if (mustRead)
+        requestFullRepaint();
+    else if (summaryChanged && statusText.isEmpty())
+        requestAreaRepaint (statusArea);
 
     return mustRead;
 }
@@ -1134,7 +1208,7 @@ void KickPage::timerCallback()
     {
         statusText.clear ();
         statusIsError = false;
-        repaint (statusArea);
+        requestAreaRepaint (statusArea);
     }
 
     syncIfChanged();
@@ -1345,18 +1419,12 @@ void KickPage::paint (juce::Graphics& g)
 
     if (statusText.isEmpty())
     {
-        const auto filled = proc.getNumFilledSlots();
-
-        auto left = status;
+        const auto summary = currentSummary();
 
         g.setFont (ui::theme::microFont());
         g.setColour (ui::theme::inkFaint);
-        g.drawText (juce::String (filled) + " / 12 SLOTS BELEGT", left,
-                    juce::Justification::centredLeft, false);
-
-        g.drawText ("KICK " + juce::String (proc.getKickLengthSeconds() * 1000.0, 0) + " MS"
-                        + "     LATENZ " + juce::String (proc.getLatencySamples()) + " SMP",
-                    status, juce::Justification::centredRight, false);
+        g.drawText (summary.left, status, juce::Justification::centredLeft, false);
+        g.drawText (summary.right, status, juce::Justification::centredRight, false);
         return;
     }
 

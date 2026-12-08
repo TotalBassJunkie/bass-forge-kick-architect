@@ -1093,3 +1093,101 @@ TEST_CASE ("KICK-Seite: Vol-Zug loest keine zusaetzliche Automations-Arbeit aus"
     CHECK_THAT ((double) proc.getSlotVoiceSettings (0).gainLinear,
                 WithinAbs (std::pow (10.0, -3.0 / 20.0), 2.0e-3));
 }
+
+// Neuzeichnen nur bei Aenderung: Leerlauf-Ticks fordern weder Seite noch Visualiser an.
+TEST_CASE ("KICK-Seite: Leerlauf-Ticks ohne Audio fordern kein Neuzeichnen an",
+           "[ui][kickpage][repaint]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 128);
+
+    juce::String error;
+    REQUIRE (proc.setSlotSample (0, writeTestSample ("kick-repaint-idle.wav", 0.5), error));
+
+    KickPage page (proc);
+    auto& vis = page.visualizer();
+
+    REQUIRE_FALSE (vis.isAnimating());
+
+    const auto fullBefore = page.fullRepaintRequestCount();
+    const auto areaBefore = page.areaRepaintRequestCount();
+    const auto visBefore  = vis.repaintRequestCount();
+
+    for (int i = 0; i < 50; ++i)
+        CHECK_FALSE (page.syncIfChanged());
+
+    CHECK (page.fullRepaintRequestCount() == fullBefore);
+    CHECK (page.areaRepaintRequestCount() == areaBefore);
+    CHECK (vis.repaintRequestCount() == visBefore);
+
+    // Der MASTER-Regler zeichnet sich selbst; die Seite fordert dafuer nichts an.
+    if (auto* master = proc.parameters().getParameter ("master_vol"))
+        master->setValueNotifyingHost (0.4f);
+
+    page.syncIfChanged();
+    CHECK (page.fullRepaintRequestCount() == fullBefore);
+}
+
+TEST_CASE ("KICK-Seite: eine Zustandsaenderung fordert genau ein Seiten-Neuzeichnen an",
+           "[ui][kickpage][repaint]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 128);
+
+    juce::String error;
+    REQUIRE (proc.setSlotSample (0, writeTestSample ("kick-repaint-change.wav", 0.5), error));
+
+    KickPage page (proc);
+    auto& vis = page.visualizer();
+
+    const auto fullBefore = page.fullRepaintRequestCount();
+    const auto visBefore  = vis.repaintRequestCount();
+
+    proc.setSlotKeyTracked (0, true);
+
+    CHECK (page.syncIfChanged());
+    CHECK (page.fullRepaintRequestCount() == fullBefore + 1);
+    CHECK (vis.repaintRequestCount() == visBefore + 1);
+
+    // Der Folge-Tick ohne Aenderung bleibt still.
+    CHECK_FALSE (page.syncIfChanged());
+    CHECK (page.fullRepaintRequestCount() == fullBefore + 1);
+    CHECK (vis.repaintRequestCount() == visBefore + 1);
+
+    // Erzwungener Sync zeichnet die Seite ebenfalls genau einmal.
+    page.syncFromProcessor();
+    CHECK (page.fullRepaintRequestCount() == fullBefore + 2);
+}
+
+TEST_CASE ("KICK-Seite: waehrend eine Stimme laeuft, zeichnet der Visualiser jeden Tick",
+           "[ui][kickpage][repaint]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 128);
+
+    juce::String error;
+    REQUIRE (proc.setSlotSample (0, writeTestSample ("kick-repaint-play.wav", 2.0), error));
+
+    KickPage page (proc);
+    auto& vis = page.visualizer();
+
+    page.syncIfChanged();
+    vis.flashFromNow();
+    REQUIRE (vis.isAnimating());
+
+    const auto fullBefore = page.fullRepaintRequestCount();
+    const auto visBefore  = vis.repaintRequestCount();
+
+    for (int i = 0; i < 5; ++i)
+        CHECK_FALSE (page.syncIfChanged());
+
+    // Jeder Tick zeichnet den Visualiser, die Seite bleibt unberuehrt.
+    CHECK (vis.repaintRequestCount() == visBefore + 5);
+    CHECK (page.fullRepaintRequestCount() == fullBefore);
+}
