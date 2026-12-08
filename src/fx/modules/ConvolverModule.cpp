@@ -553,6 +553,7 @@ void ConvolverModule::rebuildKernel (bool synchronous)
         return;
 
     ++kernelRebuilds;
+    kernelStale = false;
 
     juce::AudioBuffer<float> ir = rawIr;
 
@@ -738,10 +739,10 @@ void ConvolverModule::setEqCurve (const float* values, int count)
         eqCurve[(size_t) i] = values[juce::jmin (i, count - 1)];
 }
 
-void ConvolverModule::setDecayCurve (const float* values, int count)
+bool ConvolverModule::storeDecayCurve (const float* values, int count)
 {
     if (values == nullptr || count <= 0)
-        return;
+        return false;
 
     // Audit H1/M18: Ein Zug an der EQ-Kurve schreibt die Decay-Kurve unveraendert
     // mit. Das Neuberechnen der IR (Kopie, Stretch, Decay, Huellkurve) ist dann
@@ -759,8 +760,31 @@ void ConvolverModule::setDecayCurve (const float* values, int count)
         }
     }
 
-    if (changed && rawIr.getNumSamples() > 0)
+    return changed;
+}
+
+void ConvolverModule::setDecayCurve (const float* values, int count)
+{
+    if (storeDecayCurve (values, count) && rawIr.getNumSamples() > 0)
         rebuildKernel (false);
+}
+
+void ConvolverModule::setDecayCurveDeferred (const float* values, int count)
+{
+    // Die Kurve (Quelle der Wahrheit fuer getState()) gilt sofort; nur der
+    // O(IR-Laenge)-Neuaufbau des Kernels wartet auf `flushPendingKernel()`.
+    if (storeDecayCurve (values, count) && rawIr.getNumSamples() > 0)
+        kernelStale = true;
+}
+
+bool ConvolverModule::flushPendingKernel()
+{
+    if (! kernelStale)
+        return false;
+
+    rebuildKernel (false);   // setzt kernelStale zurueck
+    kernelStale = false;     // auch ohne IR nichts mehr offen
+    return true;
 }
 
 juce::ValueTree ConvolverModule::getState() const

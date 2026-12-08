@@ -618,3 +618,414 @@ TEST_CASE ("FX-Zug: Mid/Side-Knoten, Shaper-Punkt und Convolver-Kurve schreiben 
         CHECK_FALSE (proc.canUndo());
     }
 }
+
+// ---------------------------------------------------------------------------
+// Undo-Konsistenz: Rechtsklick, Mausrad, Tippen
+// ---------------------------------------------------------------------------
+namespace
+{
+    /** Mausereignis mit eigener Zeit (JUCE verwirft Rad-Ereignisse mit gleicher Zeit als Duplikat). */
+    juce::MouseEvent makeWheelMouse (juce::Component& component, juce::Point<int> position, int tick)
+    {
+        const auto time = juce::Time (1700000000000LL + 40LL * tick);
+
+        return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(),
+                                 position.toFloat(), juce::ModifierKeys(),
+                                 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &component, &component,
+                                 time, position.toFloat(), time, 1, false);
+    }
+
+    juce::MouseWheelDetails wheelUp()
+    {
+        juce::MouseWheelDetails details {};
+        details.deltaX = 0.0f;
+        details.deltaY = 0.5f;
+        details.isReversed = false;
+        details.isSmooth = false;
+        details.isInertial = false;
+        return details;
+    }
+
+    double storedDecay (PluginProcessor& proc, int point)
+    {
+        const auto state = proc.captureState();
+        const auto child = state.fxChain().modules[0].data.getChildWithName (juce::Identifier ("Dc")).getChild (point);
+        return (double) child.getProperty (juce::Identifier ("y"));
+    }
+
+    double decayPoint (ConvolverModule& convolver, int point)
+    {
+        const auto child = convolver.getState().getChildWithName (juce::Identifier ("Dc")).getChild (point);
+        return (double) child.getProperty (juce::Identifier ("y"));
+    }
+}
+
+TEST_CASE ("FX-Undo: Dynamic-EQ-Rechtsklick (Bandtyp) ist ein Undo-Schritt", "[ui][fxdrag][undo]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 128);
+    setUpChain (proc, "dynEq");
+
+    DynamicEqView view (proc, 0);
+    view.setSize (820, view.preferredHeight());
+
+    const auto type0 = param (proc, 0, "b2_type");
+    const auto at = view.bandCentre (1);
+
+    REQUIRE_FALSE (proc.canUndo());
+
+    view.mouseDown (makeMouse (view, at, juce::ModifierKeys::rightButtonModifier));
+    view.mouseUp (makeMouse (view, at, juce::ModifierKeys::rightButtonModifier));
+
+    CHECK (param (proc, 0, "b2_type") != type0);
+    REQUIRE (proc.canUndo());
+
+    REQUIRE (proc.undo());
+    CHECK (param (proc, 0, "b2_type") == Catch::Approx (type0));
+    CHECK_FALSE (proc.canUndo());
+
+    // Zwei Rechtsklicks = zwei Schritte.
+    for (int i = 0; i < 2; ++i)
+    {
+        view.mouseDown (makeMouse (view, at, juce::ModifierKeys::rightButtonModifier));
+        view.mouseUp (makeMouse (view, at, juce::ModifierKeys::rightButtonModifier));
+    }
+
+    REQUIRE (proc.undo());
+    REQUIRE (proc.undo());
+    CHECK_FALSE (proc.canUndo());
+    CHECK (param (proc, 0, "b2_type") == Catch::Approx (type0));
+}
+
+TEST_CASE ("FX-Undo: Dynamic-EQ-Mausrad (Q) fasst Ticks zu einem Undo-Schritt zusammen",
+           "[ui][fxdrag][undo]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 128);
+    setUpChain (proc, "dynEq");
+
+    DynamicEqView view (proc, 0);
+    view.setSize (820, view.preferredHeight());
+
+    const auto q0 = param (proc, 0, "b2_q");
+    const auto at = view.bandCentre (1);
+    const auto storesBefore = proc.getFxChainStoreCount();
+
+    for (int i = 0; i < 4; ++i)
+        view.mouseWheelMove (makeWheelMouse (view, at, i), wheelUp());
+
+    // Im Schub: Wert live, keine Kette im Zustand, der Schritt ist noch offen.
+    CHECK (param (proc, 0, "b2_q") > q0);
+    CHECK (proc.getFxChainStoreCount() == storesBefore);
+
+    view.closeWheelEdit();
+
+    CHECK (proc.getFxChainStoreCount() - storesBefore == 1);
+    CHECK (storedParam (proc, 0, "b2_q") == Catch::Approx (param (proc, 0, "b2_q")).margin (1.0e-3));
+    REQUIRE (proc.canUndo());
+
+    REQUIRE (proc.undo());
+    CHECK (param (proc, 0, "b2_q") == Catch::Approx (q0).margin (1.0e-4));
+    CHECK_FALSE (proc.canUndo());
+
+    SECTION ("Eine andere Aktion (Rechtsklick) beendet den Rad-Schritt")
+    {
+        proc.redo();
+
+        for (int i = 4; i < 7; ++i)
+            view.mouseWheelMove (makeWheelMouse (view, at, i), wheelUp());
+
+        view.mouseDown (makeMouse (view, at, juce::ModifierKeys::rightButtonModifier));
+        view.mouseUp (makeMouse (view, at, juce::ModifierKeys::rightButtonModifier));
+
+        // Rechtsklick = ein eigener Schritt, davor der Rad-Schub (plus der redo-Stand).
+        REQUIRE (proc.undo());
+        REQUIRE (proc.undo());
+        REQUIRE (proc.undo());
+        CHECK_FALSE (proc.canUndo());
+    }
+
+    SECTION ("Die Frist schliesst den Schritt von selbst")
+    {
+        proc.redo();
+        view.mouseWheelMove (makeWheelMouse (view, at, 10), wheelUp());
+
+        const auto start = juce::Time::getMillisecondCounter();
+
+        while (juce::Time::getMillisecondCounter() - start < (juce::uint32) (ModuleStructureView::wheelCoalesceMs + 250))
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+
+        CHECK (storedParam (proc, 0, "b2_q") == Catch::Approx (param (proc, 0, "b2_q")).margin (1.0e-3));
+    }
+}
+
+TEST_CASE ("FX-Undo: ModuleCard getippter Wert ist ein Undo-Schritt je Wert", "[ui][fxdrag][undo]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 128);
+    setUpChain (proc, "eq");
+
+    NullListener listener;
+    ModuleCard card (proc, 0, listener);
+    card.setSize (900, card.preferredHeight());
+
+    auto* knob = dynamic_cast<juce::Slider*> (card.findChildWithID ("fx_p0"));
+    REQUIRE (knob != nullptr);
+
+    const auto& desc = proc.getModule (0)->params()[0];
+    const auto range = (double) desc.maxValue - (double) desc.minValue;
+    const auto start = proc.getModuleParam (0, 0);
+
+    REQUIRE_FALSE (proc.canUndo());
+
+    knob->setValue ((double) desc.minValue + 0.4 * range, juce::sendNotificationSync);
+    const auto first = proc.getModuleParam (0, 0);
+    knob->setValue ((double) desc.minValue + 0.6 * range, juce::sendNotificationSync);
+
+    REQUIRE (proc.undo());
+    CHECK (proc.getModuleParam (0, 0) == Catch::Approx (first).margin (1.0e-4));
+    REQUIRE (proc.undo());
+    CHECK (proc.getModuleParam (0, 0) == Catch::Approx (start).margin (1.0e-4));
+    CHECK_FALSE (proc.canUndo());
+
+    // Auch Tippen, das JUCE als kurzen Drag meldet, bleibt ein Schritt.
+    knob->onDragStart();
+    knob->setValue ((double) desc.minValue + 0.5 * range, juce::sendNotificationSync);
+    knob->onDragEnd();
+
+    REQUIRE (proc.undo());
+    CHECK (proc.getModuleParam (0, 0) == Catch::Approx (start).margin (1.0e-4));
+    CHECK_FALSE (proc.canUndo());
+}
+
+TEST_CASE ("FX-Undo: ModuleCard-Mausrad fasst Ticks zu einem Undo-Schritt zusammen",
+           "[ui][fxdrag][undo]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 128);
+    setUpChain (proc, "eq");
+
+    NullListener listener;
+    ModuleCard card (proc, 0, listener);
+    card.setSize (900, card.preferredHeight());
+
+    auto* knob = dynamic_cast<juce::Slider*> (card.findChildWithID ("fx_p0"));
+    auto* other = dynamic_cast<juce::Slider*> (card.findChildWithID ("fx_p1"));
+    REQUIRE (knob != nullptr);
+    REQUIRE (other != nullptr);
+
+    const auto start = proc.getModuleParam (0, 0);
+    const auto storesBefore = proc.getFxChainStoreCount();
+
+    for (int i = 0; i < 6; ++i)
+        knob->mouseWheelMove (makeWheelMouse (*knob, { 5, 5 }, i), wheelUp());
+
+    const auto moved = proc.getModuleParam (0, 0);
+    CHECK (moved != Catch::Approx (start));
+
+    // Im Schub: live, keine Kette im Zustand.
+    CHECK (proc.getFxChainStoreCount() == storesBefore);
+
+    card.finishPendingEdit();
+
+    CHECK (proc.getFxChainStoreCount() - storesBefore == 1);
+    CHECK (storedParam (proc, 0, proc.getModule (0)->params()[0].id) == Catch::Approx (moved).margin (1.0e-4));
+
+    REQUIRE (proc.undo());
+    CHECK (proc.getModuleParam (0, 0) == Catch::Approx (start).margin (1.0e-4));
+    CHECK_FALSE (proc.canUndo());
+
+    SECTION ("Ein anderer Regler beendet den Schritt")
+    {
+        proc.redo();
+
+        const auto otherStart = proc.getModuleParam (0, 1);
+
+        knob->mouseWheelMove (makeWheelMouse (*knob, { 5, 5 }, 20), wheelUp());
+        knob->mouseWheelMove (makeWheelMouse (*knob, { 5, 5 }, 21), wheelUp());
+        other->mouseWheelMove (makeWheelMouse (*other, { 5, 5 }, 22), wheelUp());
+        card.finishPendingEdit();
+
+        // Drei Schritte: der Stand nach dem ersten Rad-Schub (redo), Regler 0, Regler 1.
+        REQUIRE (proc.undo());
+        CHECK (proc.getModuleParam (0, 1) == Catch::Approx (otherStart).margin (1.0e-4));
+        REQUIRE (proc.undo());
+        CHECK (proc.getModuleParam (0, 0) == Catch::Approx (moved).margin (1.0e-4));
+        REQUIRE (proc.undo());
+        CHECK (proc.getModuleParam (0, 0) == Catch::Approx (start).margin (1.0e-4));
+        CHECK_FALSE (proc.canUndo());
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Convolver: gedrosselter Kernel-Neuaufbau beim Decay-Zug
+// ---------------------------------------------------------------------------
+TEST_CASE ("FX-Zug: Convolver-Decay-Zug drosselt den Kernel-Neuaufbau, Endstand exakt",
+           "[ui][fxdrag]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 128);
+    setUpChain (proc, "reverb");
+
+    auto* convolver = dynamic_cast<ConvolverModule*> (proc.getModule (0));
+    REQUIRE (convolver != nullptr);
+
+    juce::AudioBuffer<float> ir (2, 2400);
+
+    for (int i = 0; i < 2400; ++i)
+    {
+        ir.setSample (0, i, std::exp (-(float) i / 400.0f) * (i % 7 == 0 ? 1.0f : -0.3f));
+        ir.setSample (1, i, ir.getSample (0, (i + 3) % 2400));
+    }
+
+    convolver->loadImpulseFromBuffer (ir, 48000.0);
+
+    ConvolverView view (proc, 0);
+    view.setSize (820, view.preferredHeight());
+
+    double fakeNow = 1000.0;
+    view.setClockForTesting ([&fakeNow] { return fakeNow; });
+
+    std::vector<juce::Point<int>> centres;
+
+    for (auto* child : view.getChildren())
+        if (child->getWidth() == 24 && child->getHeight() == 24)
+            centres.push_back (child->getBounds().getCentre());
+
+    REQUIRE (centres.size() == 22);
+
+    constexpr int point = 5;
+    const auto decayStart = centres[2 * point + 1];
+    const auto decay0 = decayPoint (*convolver, point);
+
+    const auto rebuildsBefore = convolver->kernelRebuildCount();
+    const auto before  = read (proc);
+    const auto version = proc.getStateVersion();
+
+    view.mouseDown (makeMouse (view, decayStart));
+
+    // Zug mit 5 ms je Schritt (250 ms): ohne Drosselung ein Neuaufbau je Schritt.
+    for (int i = 1; i <= kSteps; ++i)
+    {
+        fakeNow += 5.0;
+        view.mouseDrag (makeMouse (view, decayStart + juce::Point<int> (0, i / 3)));
+
+        // Die Kurve selbst ist nie verzoegert: das Modul haelt den neuen Wert sofort.
+        CHECK (decayPoint (*convolver, point) != Catch::Approx (decay0));
+    }
+
+    const auto rebuildsDuring = convolver->kernelRebuildCount() - rebuildsBefore;
+    CHECK (rebuildsDuring >= 1);              // Live-Rueckmeldung bleibt
+    CHECK (rebuildsDuring <= kSteps / 2);     // Kosten sind begrenzt (hier ca. 1 je 50 ms)
+
+    // refresh() liest die Kurve aus dem Modul zurueck und veraendert sie nicht.
+    const auto beforeRefresh = decayPoint (*convolver, point);
+    view.refresh();
+    CHECK (decayPoint (*convolver, point) == Catch::Approx (beforeRefresh));
+
+    // Steht noch ein Kernel aus, holt ihn ein spaeter refresh() nach (Timer der Seite).
+    fakeNow += 5.0;
+    view.mouseDrag (makeMouse (view, decayStart + juce::Point<int> (0, kSteps / 3 + 4)));
+    const bool pendingBeforeTimer = convolver->hasPendingKernelRebuild();
+    fakeNow += ConvolverView::kernelThrottleMs + 1.0;
+    view.refresh();
+    CHECK_FALSE (convolver->hasPendingKernelRebuild());
+    CHECK (decayPoint (*convolver, point) != Catch::Approx (decay0));
+    juce::ignoreUnused (pendingBeforeTimer);
+
+    // Noch ein Schritt ohne Zeitvorschub: Kernel veraltet, bis das Zugende ihn baut.
+    fakeNow += 1.0;
+    view.mouseDrag (makeMouse (view, decayStart + juce::Point<int> (0, kSteps / 3 + 8)));
+    const auto finalCurve = decayPoint (*convolver, point);
+    CHECK (convolver->hasPendingKernelRebuild());
+
+    const auto rebuildsAtEnd = convolver->kernelRebuildCount();
+
+    view.mouseUp (makeMouse (view, decayStart + juce::Point<int> (0, kSteps / 3 + 8)));
+
+    CHECK_FALSE (convolver->hasPendingKernelRebuild());
+    CHECK (convolver->kernelRebuildCount() == rebuildsAtEnd + 1);
+    CHECK (decayPoint (*convolver, point) == Catch::Approx (finalCurve));
+    CHECK (storedDecay (proc, point) == Catch::Approx (finalCurve).margin (1.0e-5));
+
+    const auto after = read (proc);
+    CHECK (after.writeBack - before.writeBack == 1);
+    CHECK (after.store - before.store == 1);
+    CHECK (proc.getStateVersion() != version);
+    REQUIRE (proc.undo());
+    CHECK_FALSE (proc.canUndo());
+}
+
+TEST_CASE ("FX-Undo: Mid/Side-EQ-Mausrad (Q) fasst Ticks zu einem Undo-Schritt zusammen",
+           "[ui][fxdrag][undo]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 128);
+    setUpChain (proc, "mseq");
+
+    auto* module = dynamic_cast<MidSideEqModule*> (proc.getModule (0));
+    REQUIRE (module != nullptr);
+
+    juce::ValueTree tree (juce::Identifier ("Module"));
+
+    for (const double f : { 90.0, 700.0, 6000.0 })
+    {
+        juce::ValueTree band (juce::Identifier ("Band"));
+        band.setProperty ("kind", 0, nullptr);
+        band.setProperty ("f", f, nullptr);
+        band.setProperty ("q", 0.9, nullptr);
+        band.setProperty ("g", 2.0, nullptr);
+        band.setProperty ("dyn", 0.0, nullptr);
+        band.setProperty ("ch", 0, nullptr);
+        tree.appendChild (band, nullptr);
+    }
+
+    module->setState (tree);
+    proc.writeBackModuleStates();
+
+    const auto liveQ = [&]
+    {
+        auto* m = dynamic_cast<MidSideEqModule*> (proc.getModule (0));
+        return (double) m->getState().getChild (1).getProperty ("q");
+    };
+
+    const auto storedQ = [&]
+    {
+        const auto state = proc.captureState();
+        return (double) state.fxChain().modules[0].data.getChild (1).getProperty ("q");
+    };
+
+    MidSideEqView view (proc, 0);
+    view.setSize (820, view.preferredHeight());
+
+    const auto at = view.nodeCentre (1);
+
+    REQUIRE_FALSE (proc.canUndo());
+
+    for (int i = 0; i < 4; ++i)
+        view.mouseWheelMove (makeWheelMouse (view, at, i), wheelUp());
+
+    // Im Schub: Modul klingt mit neuem Q, der Ketten-Zustand kommt erst beim Schliessen.
+    CHECK (liveQ() > 0.9);
+
+    view.closeWheelEdit();
+
+    CHECK (storedQ() == Catch::Approx (liveQ()).margin (1.0e-6));
+    REQUIRE (proc.canUndo());
+
+    REQUIRE (proc.undo());
+    CHECK (liveQ() == Catch::Approx (0.9).margin (1.0e-6));
+    CHECK_FALSE (proc.canUndo());
+}

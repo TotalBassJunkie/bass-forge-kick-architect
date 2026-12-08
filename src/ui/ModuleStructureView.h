@@ -34,6 +34,12 @@ public:
     /** Vom Timer der Seite aufgerufen (ca. 15 Hz). */
     virtual void refresh() {}
 
+    /** Mausrad-Ticks innerhalb dieser Zeit sind ein Undo-Schritt (ms). */
+    static constexpr int wheelCoalesceMs = 300;
+
+    /** Schliesst einen offenen Mausrad-Undo-Schritt sofort (sonst nach `wheelCoalesceMs`; auch fuer Tests). */
+    void closeWheelEdit();
+
     /** Der Kettenplatz kann sich nach einem Rebuild geaendert haben. */
     int  slot() const noexcept { return moduleSlot; }
 
@@ -79,6 +85,13 @@ protected:
     void beginUndoGesture (const juce::String& name);
     /** Schreibt live geaenderte Parameter einmal in den Zustand und schliesst den Undo-Schritt. */
     void endUndoGesture();
+    /**
+     * Mausrad-Tick: oeffnet (einmal) den Undo-Schritt und startet die Frist neu; Ticks
+     * mit demselben `key` (z. B. Band) innerhalb `wheelCoalesceMs` sind ein Schritt.
+     * Ein anderer `key` oder `closeWheelEdit()` (naechste andere Aktion) schliesst ihn.
+     * Danach den Wert mit `setParamValueLive()` schreiben.
+     */
+    void touchWheelEdit (const juce::String& undoName, int key);
     /** Struktur wurde im Modul geaendert, der Ketten-Zustand hinkt hinterher. */
     void markStructureDirty() noexcept { structureDirty = true; }
     /** Schreibt die Modul-Zustaende in die Kette, falls etwas ansteht. */
@@ -127,6 +140,23 @@ private:
     bool undoGestureOpen = false;
     bool structureDirty  = false;
     bool paramEditsPending = false;   ///< `setParamValueLive` wartet auf den Commit
+
+    struct WheelTimer final : juce::Timer
+    {
+        void timerCallback() override
+        {
+            stopTimer();
+
+            if (onTimeout)
+                onTimeout();
+        }
+
+        std::function<void()> onTimeout;
+    };
+
+    bool       wheelEditOpen = false;   ///< der offene Undo-Schritt gehoert einem Mausrad-Schub
+    int        wheelKey      = -1;
+    WheelTimer wheelTimer;
 
     std::vector<std::unique_ptr<ui::AccessibleValueArea>> accessors;
 

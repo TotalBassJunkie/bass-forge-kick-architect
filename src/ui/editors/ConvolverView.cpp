@@ -319,7 +319,11 @@ void ConvolverView::writeCurvesToModule (bool writeBackNow)
         return;
 
     convolver->setEqCurve (eqCurve.data(), numPoints);
-    convolver->setDecayCurve (decayCurve.data(), numPoints);
+
+    // Die Kurve gilt sofort (refresh() liest sie aus dem Modul zurueck); nur der
+    // Kernel-Neuaufbau wird gedrosselt.
+    convolver->setDecayCurveDeferred (decayCurve.data(), numPoints);
+    flushKernel (writeBackNow);
 
     // Ohne den Writeback ginge die Kurve beim naechsten setChain() verloren.
     // N36: waehrend des Ziehens klingt das Modul live, der Ketten-Zustand folgt
@@ -330,8 +334,27 @@ void ConvolverView::writeCurvesToModule (bool writeBackNow)
         flushStructureWriteBack();
 }
 
+void ConvolverView::flushKernel (bool force)
+{
+    auto* convolver = moduleAs<ConvolverModule>();
+
+    if (convolver == nullptr || ! convolver->hasPendingKernelRebuild())
+        return;
+
+    const auto now = nowMs();
+
+    if (! force && now - lastKernelRebuildMs < kernelThrottleMs)
+        return;
+
+    lastKernelRebuildMs = now;
+    convolver->flushPendingKernel();
+}
+
 void ConvolverView::refresh()
 {
+    // Steht nach dem letzten Zugschritt noch ein Kernel aus, holt ihn der Timer nach.
+    flushKernel (false);
+
     readCurvesFromModule();
 
     // `refresh()` laeuft mit dem 15-Hz-Timer der Seite; die Liste wird nur bei
@@ -517,6 +540,9 @@ void ConvolverView::mouseUp (const juce::MouseEvent&)
 {
     activeCurve = Curve::none;
     activePoint = -1;
+
+    // Der Endstand der Decay-Kurve geht immer in den Kernel.
+    flushKernel (true);
 
     // N36: ein Writeback je Geste.
     flushStructureWriteBack();

@@ -2,6 +2,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -64,6 +65,12 @@ public:
     void paint (juce::Graphics& g) override;
     void resized() override;
 
+    /** Mausrad-Ticks innerhalb dieser Zeit sind ein Undo-Schritt (ms). */
+    static constexpr int wheelCoalesceMs = 300;
+
+    /** Schliesst einen offenen Rad-Schritt sofort (sonst nach `wheelCoalesceMs`; auch fuer Tests). */
+    void finishPendingEdit() { closeEdit(); }
+
 private:
     void buildControls();
 
@@ -75,9 +82,37 @@ private:
      */
     enum class Edit { param, mix, out };
 
+    /** Slider, der Mausrad-Ticks vor/nach der Basisklasse meldet (Undo-Zusammenfassung). */
+    struct FxSlider final : juce::Slider
+    {
+        void mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) override
+        {
+            if (onWheelBegin) onWheelBegin();
+            juce::Slider::mouseWheelMove (event, wheel);
+            if (onWheelEnd) onWheelEnd();
+        }
+
+        std::function<void()> onWheelBegin, onWheelEnd;
+    };
+
+    struct EditTimer final : juce::Timer
+    {
+        void timerCallback() override
+        {
+            stopTimer();
+
+            if (onTimeout)
+                onTimeout();
+        }
+
+        std::function<void()> onTimeout;
+    };
+
     void writeValue (Edit what, int index, double value);
     void finishDrag();
-    void hookDrag (juce::Slider& slider);
+    /** Schreibt live geaenderte Werte einmal in den Zustand und schliesst den Undo-Schritt. */
+    void closeEdit();
+    void hookDrag (FxSlider& slider);
     void updatePowerLook();
     void paintDisplay (juce::Graphics& g, juce::Rectangle<int> area);
     void paintKnobLabels (juce::Graphics& g);
@@ -110,15 +145,18 @@ private:
     juce::Label      pageLabel;
     int              pageIndex = 0;
 
-    juce::Slider mixSlider;
-    juce::Slider outSlider;
+    FxSlider mixSlider;
+    FxSlider outSlider;
     juce::Label  mixLabel;
     juce::Label  outLabel;
 
     std::vector<std::unique_ptr<juce::Slider>> knobs;
 
     bool dragging      = false;   ///< ein Reglerzug laeuft
+    bool wheeling      = false;   ///< ein Mausrad-Tick laeuft gerade durch den Slider
     bool undoEditOpen  = false;   ///< `beginStateEdit()` ist offen
+    const juce::Slider* wheelOwner = nullptr;   ///< Regler des offenen Rad-Schritts
+    EditTimer wheelTimer;
 
     /** Layout der Parameter-Zellen aus `resized()` (fuer die Namen im Kopf). */
     std::vector<juce::Rectangle<int>> knobAreas;

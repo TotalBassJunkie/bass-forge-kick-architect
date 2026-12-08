@@ -636,6 +636,8 @@ int MidSideEqView::nodeAt (juce::Point<int> position) const
 
 void MidSideEqView::mouseDown (const juce::MouseEvent& event)
 {
+    closeWheelEdit();   // eine andere Aktion schliesst einen offenen Rad-Schritt
+
     if (! hasModule())
         return;
 
@@ -781,9 +783,10 @@ void MidSideEqView::mouseWheelMove (const juce::MouseEvent& event,
 
     activeNode = index;
 
-    proc.beginStateEdit ("Mid/Side-EQ: Q");
-    writeBandsToModule (true);
-    proc.endStateEdit();
+    // Ticks am selben Knoten innerhalb der Frist sind ein Undo-Schritt; der
+    // Ketten-Writeback kommt einmal beim Schliessen (endUndoGesture).
+    touchWheelEdit ("Mid/Side-EQ: Q", index);
+    writeBandsToModule (false);
 }
 
 } // namespace bfka

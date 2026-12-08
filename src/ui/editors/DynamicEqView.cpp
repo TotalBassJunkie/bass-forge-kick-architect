@@ -295,6 +295,9 @@ void DynamicEqView::mouseDown (const juce::MouseEvent& event)
     if (moduleAs<DynamicEqModule>() == nullptr)
         return;
 
+    // Eine andere Aktion beendet einen offenen Mausrad-Schritt.
+    closeWheelEdit();
+
     const auto graph = graphArea (getLocalBounds().reduced (1));
     const auto band  = bandAt (event.getPosition());
 
@@ -306,7 +309,11 @@ void DynamicEqView::mouseDown (const juce::MouseEvent& event)
         {
             // Rechtsklick zykelt den Bandtyp: Bell -> Low-Shelf -> High-Shelf.
             const auto next = (bands[band].type + 1) % 3;
+
+            // Eine Aenderung = ein Undo-Schritt (wie Mid/Side-EQ).
+            beginUndoGesture ("Dynamic EQ: Bandtyp");
             setParamValue (paramId (band, "type"), (float) next);
+            endUndoGesture();
             bands[band].type = next;
             repaint();
             return;
@@ -405,7 +412,9 @@ void DynamicEqView::mouseWheelMove (const juce::MouseEvent& event,
     const auto delta = wheel.deltaY > 0.0f ? 1.2 : 0.8;
     const auto value = juce::jlimit (0.1, 12.0, bands[band].q * (double) delta);
 
-    setParamValue (paramId (band, "q"), (float) value);
+    // Ticks eines Rad-Schubs auf demselben Band sind ein Undo-Schritt.
+    touchWheelEdit ("Dynamic EQ: Q", band);
+    setParamValueLive (paramId (band, "q"), (float) value, "Dynamic EQ: Q");
     bands[band].q = value;
     selectedBand = band;
     repaint();

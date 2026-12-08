@@ -90,20 +90,65 @@ ModuleCard::~ModuleCard()
         finishDrag();
 }
 
-void ModuleCard::hookDrag (juce::Slider& slider)
+void ModuleCard::hookDrag (FxSlider& slider)
 {
-    slider.onDragStart = [this] { dragging = true; };
-    slider.onDragEnd   = [this] { finishDrag(); };
+    // Tippen, Pfeiltasten und Mausrad laufen in JUCE ebenfalls als kurzer
+    // Drag (ScopedDragNotification). Ein echter Zug ist ein Undo-Schritt; die
+    // Ticks eines Mausrad-Schubs werden zu einem Schritt zusammengefasst.
+    slider.onDragStart = [this]
+    {
+        if (wheeling)
+            return;
+
+        closeEdit();   // ein offener Rad-Schritt endet vor dem neuen Zug
+        dragging = true;
+    };
+
+    slider.onDragEnd = [this]
+    {
+        if (! wheeling)
+            finishDrag();
+    };
+
+    slider.onWheelBegin = [this, &slider]
+    {
+        if (undoEditOpen && wheelOwner != &slider)
+            closeEdit();   // anderer Regler: eigener Schritt
+
+        wheeling   = true;
+        wheelOwner = &slider;
+    };
+
+    slider.onWheelEnd = [this]
+    {
+        wheeling = false;
+
+        if (undoEditOpen)
+            wheelTimer.startTimer (wheelCoalesceMs);
+    };
 }
 
 void ModuleCard::writeValue (Edit what, int index, double value)
 {
-    if (dragging && ! undoEditOpen)
+    const bool live = dragging || wheeling;
+    bool singleStep = false;
+
+    if (live)
     {
-        // Erste Aenderung des Zugs: Zustand VOR der Aenderung merken (ein
-        // `captureState()` je Zug). Ein Klick ohne Aenderung legt nichts an.
+        if (! undoEditOpen)
+        {
+            // Erste Aenderung des Zugs/Rad-Schubs: Zustand VOR der Aenderung merken
+            // (ein `captureState()` je Geste). Ein Klick ohne Aenderung legt nichts an.
+            proc.beginStateEdit ("FX-Regler");
+            undoEditOpen = true;
+        }
+    }
+    else
+    {
+        // Direkter Wert (Tippen ohne Drag-Meldung, Aufruf von aussen): ein Schritt je Wert.
+        closeEdit();
         proc.beginStateEdit ("FX-Regler");
-        undoEditOpen = true;
+        singleStep = true;
     }
 
     const auto v = (float) value;
@@ -111,20 +156,23 @@ void ModuleCard::writeValue (Edit what, int index, double value)
     switch (what)
     {
         case Edit::param:
-            if (dragging) proc.setModuleParamLive (moduleSlot, index, v);
-            else          proc.setModuleParam (moduleSlot, index, v);
+            if (live) proc.setModuleParamLive (moduleSlot, index, v);
+            else      proc.setModuleParam (moduleSlot, index, v);
             break;
 
         case Edit::mix:
-            if (dragging) proc.setModuleMixLive (moduleSlot, v);
-            else          proc.setModuleMix (moduleSlot, v);
+            if (live) proc.setModuleMixLive (moduleSlot, v);
+            else      proc.setModuleMix (moduleSlot, v);
             break;
 
         case Edit::out:
-            if (dragging) proc.setModuleOutGainLive (moduleSlot, v);
-            else          proc.setModuleOutGain (moduleSlot, v);
+            if (live) proc.setModuleOutGainLive (moduleSlot, v);
+            else      proc.setModuleOutGain (moduleSlot, v);
             break;
     }
+
+    if (singleStep)
+        proc.endStateEdit();
 }
 
 void ModuleCard::finishDrag()
@@ -132,6 +180,14 @@ void ModuleCard::finishDrag()
     dragging = false;
 
     // Der Endwert kommt genau einmal in den Ketten-Zustand.
+    closeEdit();
+}
+
+void ModuleCard::closeEdit()
+{
+    wheelTimer.stopTimer();
+    wheelOwner = nullptr;
+
     proc.commitFxChainEdits();
 
     if (undoEditOpen)
@@ -223,7 +279,7 @@ void ModuleCard::buildControls()
     {
         const auto& desc = descriptors[i];
 
-        auto slider = std::make_unique<juce::Slider>();
+        auto slider = std::make_unique<FxSlider>();
         styleKnob (*slider);
 
         slider->setRange (desc.minValue, desc.maxValue, 0.001);

@@ -3,6 +3,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <array>
+#include <functional>
 #include <memory>
 
 #include "library/ImpulseLibrary.h"
@@ -42,6 +43,12 @@ public:
     void mouseDrag (const juce::MouseEvent& event) override;
     void mouseUp (const juce::MouseEvent& event) override;
 
+    /** Mindestabstand zwischen zwei IR-Kernel-Neuaufbauten waehrend eines Zugs (ms). */
+    static constexpr double kernelThrottleMs = 50.0;
+
+    /** Test-Haken: Uhr in Millisekunden (Standard: `juce::Time::getMillisecondCounterHiRes`). */
+    void setClockForTesting (std::function<double()> newClock) { clockMs = std::move (newClock); }
+
 private:
     enum class Curve { none, eq, decay };
 
@@ -71,6 +78,14 @@ private:
     void applyImpulseEntry (int row);
     void readCurvesFromModule();
     void writeCurvesToModule (bool writeBackNow);
+
+    /**
+     * Audit H1/M18: Der IR-Kernel-Neuaufbau (O(IR-Laenge)) laeuft im Zug hoechstens
+     * alle `kernelThrottleMs`; die Decay-Kurve selbst steht sofort im Modul. `force`
+     * (Zugende, Tastatur) baut immer einmal, wenn etwas aussteht.
+     */
+    void flushKernel (bool force);
+    double nowMs() const { return clockMs ? clockMs() : juce::Time::getMillisecondCounterHiRes(); }
 
     /** N37: Wert-Slot 0 = EQ-Gain, 1 = Decay-Faktor eines Stuetzpunkts; ein Undo-Schritt wie die Maus. */
     void setCurveValue (int point, int slot, double value);
@@ -105,6 +120,9 @@ private:
 
     std::array<float, numPoints> eqCurve {};
     std::array<float, numPoints> decayCurve {};
+
+    std::function<double()> clockMs;
+    double lastKernelRebuildMs = -1.0e12;
 
     juce::String irInfo;
     Curve activeCurve = Curve::none;

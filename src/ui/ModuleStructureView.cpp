@@ -27,6 +27,8 @@ ModuleStructureView::ModuleStructureView (PluginProcessor& processor, int slotIn
     // N37: jede Ansicht ist fuer Screenreader eine benannte Gruppe.
     setFocusContainerType (FocusContainerType::focusContainer);
     setTitle ("Module editor");
+
+    wheelTimer.onTimeout = [this] { closeWheelEdit(); };
 }
 
 ModuleStructureView::~ModuleStructureView()
@@ -126,14 +128,44 @@ void ModuleStructureView::beginUndoGesture (const juce::String& name)
     undoGestureOpen = true;
 }
 
+void ModuleStructureView::closeWheelEdit()
+{
+    if (wheelEditOpen)
+        endUndoGesture();
+}
+
+void ModuleStructureView::touchWheelEdit (const juce::String& undoName, int key)
+{
+    if (wheelEditOpen && key != wheelKey)
+        endUndoGesture();   // anderes Ziel: eigener Schritt
+
+    if (! undoGestureOpen)
+    {
+        beginUndoGesture (undoName);
+        wheelEditOpen = true;
+    }
+
+    wheelKey = key;
+
+    if (wheelEditOpen)
+        wheelTimer.startTimer (wheelCoalesceMs);
+}
+
 void ModuleStructureView::endUndoGesture()
 {
+    wheelTimer.stopTimer();
+    wheelEditOpen = false;
+
     // Die Kette kommt einmal je Geste in den Zustand (vor dem Undo-Abschluss).
     if (paramEditsPending)
     {
         paramEditsPending = false;
         proc.commitFxChainEdits();
     }
+
+    // Struktur-Aenderungen (z. B. Rad-Schub an Knoten) vor dem Undo-Abschluss in die Kette.
+    if (undoGestureOpen)
+        flushStructureWriteBack();
 
     if (! undoGestureOpen)
         return;

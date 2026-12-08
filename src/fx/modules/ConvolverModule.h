@@ -85,6 +85,8 @@ public:
 
     /** Wie oft der IR-Kernel seit dem Start neu berechnet wurde (Diagnose/Test, Audit H1/M18). */
     int    kernelRebuildCount() const noexcept { return kernelRebuilds; }
+    /** Die Decay-Kurve wurde geaendert, der Kernel ist noch nicht neu berechnet. */
+    bool   hasPendingKernelRebuild() const noexcept { return kernelStale; }
     int    currentIrChannels() const noexcept { return processedIrChannels; }
     double currentIrSampleRate() const noexcept { return rawIrSampleRate; }
     bool   isTrueStereo() const noexcept { return rawIrChannels >= 4; }
@@ -100,6 +102,14 @@ public:
     /** EQ-/Decay-Kurve (Werte in dB bzw. Faktor) setzen; Count wird geklemmt. */
     void setEqCurve (const float* values, int count);
     void setDecayCurve (const float* values, int count);
+    /**
+     * Wie `setDecayCurve()`, baut den IR-Kernel aber nicht sofort neu: die Kurve
+     * gilt (und steht in `getState()`), der Kernel folgt mit `flushPendingKernel()`.
+     * Fuer Zuege, die den O(IR-Laenge)-Neuaufbau drosseln (nur Message-Thread).
+     */
+    void setDecayCurveDeferred (const float* values, int count);
+    /** Baut einen ausstehenden Kernel neu; true, wenn etwas ausstand. */
+    bool flushPendingKernel();
 
 private:
     enum ParamIndex
@@ -159,6 +169,8 @@ private:
     void rebuildKernel (bool synchronous);
 
     int kernelRebuilds = 0;   ///< nur Message-Thread
+    bool kernelStale = false; ///< Decay-Kurve geaendert, Kernel noch alt (nur Message-Thread)
+    bool storeDecayCurve (const float* values, int count);
     void loadKernelIntoEngines (IrKernel& kernel);
 
     /** H9: neutraler 2x1-Dirac ersetzt eine entfernte IR in den Engines. */

@@ -116,7 +116,7 @@ Das Test-Binary liegt unter
 (Release entsprechend unter `Release\...`). Einzelne Gruppen in PowerShell
 quotieren: `...\BFKA_Tests.exe '[ui]'`.
 
-Stand 2026-12-08: **689 Testfaelle** / **589420 Assertions**
+Stand 2026-12-08: **695 Testfaelle** / **589565 Assertions**
 gruen, in Debug und Release gleichermassen gemessen.
 
 ---
