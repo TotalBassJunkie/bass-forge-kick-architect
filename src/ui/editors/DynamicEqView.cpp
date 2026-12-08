@@ -355,8 +355,8 @@ void DynamicEqView::mouseDrag (const juce::MouseEvent& event)
         const auto hz   = frequencyForX ((float) target.x, graph);
         const auto gain = gainForY ((float) target.y, graph);
 
-        setParamValue (paramId (dragBand, "freq"), (float) hz);
-        setParamValue (paramId (dragBand, "gain"), (float) gain);
+        setParamValueLive (paramId (dragBand, "freq"), (float) hz, "Dynamic EQ: Band ziehen");
+        setParamValueLive (paramId (dragBand, "gain"), (float) gain, "Dynamic EQ: Band ziehen");
 
         bands[dragBand].freqHz = hz;
         bands[dragBand].gainDb = gain;
@@ -365,14 +365,14 @@ void DynamicEqView::mouseDrag (const juce::MouseEvent& event)
     else if (dragMode == Drag::highPass)
     {
         const auto hz = juce::jlimit (10.0, juce::jmax (11.0, lowPassHz * 0.95), frequencyForX ((float) target.x, graph));
-        setParamValue ("hpFreq", (float) hz);
+        setParamValueLive ("hpFreq", (float) hz, "Dynamic EQ: Hochpass ziehen");
         highPassHz = hz;
         repaint();
     }
     else if (dragMode == Drag::lowPass)
     {
         const auto hz = juce::jlimit (juce::jmin (19999.0, highPassHz * 1.05), 20000.0, frequencyForX ((float) target.x, graph));
-        setParamValue ("lpFreq", (float) hz);
+        setParamValueLive ("lpFreq", (float) hz, "Dynamic EQ: Tiefpass ziehen");
         lowPassHz = hz;
         repaint();
     }
@@ -383,6 +383,9 @@ void DynamicEqView::mouseUp (const juce::MouseEvent&)
     dragMode = Drag::none;
     dragBand = -1;
     dragGrabOffset = {};
+
+    // Ein Zug = ein Ketten-Zustand und ein Undo-Schritt.
+    endUndoGesture();
 }
 
 void DynamicEqView::mouseMove (const juce::MouseEvent& event)

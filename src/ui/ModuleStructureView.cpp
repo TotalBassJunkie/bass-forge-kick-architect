@@ -128,6 +128,13 @@ void ModuleStructureView::beginUndoGesture (const juce::String& name)
 
 void ModuleStructureView::endUndoGesture()
 {
+    // Die Kette kommt einmal je Geste in den Zustand (vor dem Undo-Abschluss).
+    if (paramEditsPending)
+    {
+        paramEditsPending = false;
+        proc.commitFxChainEdits();
+    }
+
     if (! undoGestureOpen)
         return;
 
@@ -190,6 +197,20 @@ void ModuleStructureView::setParamValue (const juce::String& id, float value)
 
     if (index >= 0)
         proc.setModuleParam (moduleSlot, index, value);
+}
+
+void ModuleStructureView::setParamValueLive (const juce::String& id, float value,
+                                             const juce::String& undoName)
+{
+    const auto index = findParamIndex (id);
+
+    if (index < 0)
+        return;
+
+    // Erst der Undo-Punkt (Zustand VOR der ersten Aenderung), dann schreiben.
+    beginUndoGesture (undoName);
+    proc.setModuleParamLive (moduleSlot, index, value);
+    paramEditsPending = true;
 }
 
 // ---------------------------------------------------------------------------

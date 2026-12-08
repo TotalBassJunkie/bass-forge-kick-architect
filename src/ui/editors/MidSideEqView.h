@@ -111,6 +111,8 @@ private:
     juce::TextButton midMuteButton  { "MID MUTE" };
     juce::TextButton sideMuteButton { "SIDE MUTE" };
 
+    bool widthDragging = false;   ///< Zug am WIDTH-Regler laeuft (Audit H1/M18)
+
     int  activeNode = -1;
     int  dragNode   = -1;
     bool dragging   = false;

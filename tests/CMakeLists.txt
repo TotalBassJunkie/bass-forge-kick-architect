@@ -42,6 +42,7 @@ target_sources(BFKA_Tests PRIVATE
     CpuProfileTests.cpp
     PresetIOTests.cpp
     StructureViewTests.cpp
+    FxDragCostTests.cpp
     KickPageTests.cpp
     TailLengthTests.cpp
     ModuleCardLayoutTests.cpp

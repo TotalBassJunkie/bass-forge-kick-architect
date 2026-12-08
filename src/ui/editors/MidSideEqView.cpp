@@ -167,7 +167,19 @@ MidSideEqView::MidSideEqView (PluginProcessor& processor, int slotIndex)
     widthSlider.setColour (juce::Slider::textBoxTextColourId, ui::theme::text);
     widthSlider.setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
     widthSlider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
-    widthSlider.onValueChange = [this] { setParamValue ("width", (float) widthSlider.getValue()); };
+    widthSlider.setComponentID ("mseq_width");
+
+    // Audit H1/M18: Ein Zug am WIDTH-Regler schreibt die Kette einmal am Ende und
+    // ist ein Undo-Schritt; Tippen/Mausrad/Tastatur schreiben je Aenderung.
+    widthSlider.onDragStart   = [this] { widthDragging = true; };
+    widthSlider.onDragEnd     = [this] { widthDragging = false; endUndoGesture(); };
+    widthSlider.onValueChange = [this]
+    {
+        if (widthDragging)
+            setParamValueLive ("width", (float) widthSlider.getValue(), "Mid/Side-EQ: Width");
+        else
+            setParamValue ("width", (float) widthSlider.getValue());
+    };
     addAndMakeVisible (widthSlider);
 
     const auto setupToggle = [this] (juce::TextButton& button, const juce::String& paramId)

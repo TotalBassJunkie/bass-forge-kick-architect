@@ -62,6 +62,12 @@ protected:
     float getParamValue (const juce::String& id) const;
     /** Setzt einen Parameter live (ohne Rebuild) und schreibt ihn in den Zustand. */
     void  setParamValue (const juce::String& id, float value);
+    /**
+     * Wie `setParamValue`, aber fuer Zuege (Audit H1/M18, FX-Seite): oeffnet beim
+     * ersten Schritt den Undo-Schritt der Geste und schreibt nur live in Modul,
+     * Kette und Host-Proxy. Der Ketten-Zustand folgt einmal in `endUndoGesture()`.
+     */
+    void  setParamValueLive (const juce::String& id, float value, const juce::String& undoName);
 
     // --- Undo-Geste und verzoegerter Writeback (N26/N36) ---------------------
 
@@ -71,7 +77,7 @@ protected:
      * Bewegung keinen leeren Schritt hinterlaesst. Eine Geste = ein Schritt.
      */
     void beginUndoGesture (const juce::String& name);
-    /** Schliesst den Undo-Schritt (nur, wenn er offen ist). */
+    /** Schreibt live geaenderte Parameter einmal in den Zustand und schliesst den Undo-Schritt. */
     void endUndoGesture();
     /** Struktur wurde im Modul geaendert, der Ketten-Zustand hinkt hinterher. */
     void markStructureDirty() noexcept { structureDirty = true; }
@@ -120,6 +126,7 @@ protected:
 private:
     bool undoGestureOpen = false;
     bool structureDirty  = false;
+    bool paramEditsPending = false;   ///< `setParamValueLive` wartet auf den Commit
 
     std::vector<std::unique_ptr<ui::AccessibleValueArea>> accessors;
 

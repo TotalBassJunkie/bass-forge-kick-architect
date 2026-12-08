@@ -192,6 +192,26 @@ public:
     void setModuleEnabled (int slot, bool shouldBeEnabled);
 
     /**
+     * Leichte Varianten fuer Reglerzuege auf der FX-Seite (Audit H1/M18, FX-Seite).
+     *
+     * Wirken wie `setModuleParam()`/`setModuleMix()`/`setModuleOutGain()` auf das Modul
+     * (atomar, sofort hoerbar), auf den Wert in `currentChain` und auf den Host-Proxy,
+     * schreiben aber die Kette NICHT je Schritt als `<FxChain>` in den Zustand. Der
+     * Aufrufer ruft am Zugende einmal `commitFxChainEdits()`. Bis dahin liefert
+     * `captureState()` die live geaenderten Werte trotzdem (es liest die Kette aus
+     * `currentChain`, solange etwas aussteht). Nur Message-Thread.
+     */
+    void setModuleParamLive (int slot, int index, float engineeringValue);
+    void setModuleMixLive (int slot, float mix01);
+    void setModuleOutGainLive (int slot, float gain);
+
+    /** Schreibt live geaenderte Kettenwerte einmal in den Zustand (nichts ausstehend = nichts tun). */
+    void commitFxChainEdits();
+
+    /** Wie oft die Kette seit dem Start als `<FxChain>` in den Zustand geschrieben wurde (Diagnose/Test). */
+    int getFxChainStoreCount() const noexcept { return fxChainStoreCounter.load(); }
+
+    /**
      * Uebernimmt fuer jedes Modul `getState()` in den Ketten-Zustand (O6).
      *
      * Regel: Skalare Attribute in `data` bleiben erhalten (sie kommen aus
@@ -578,6 +598,17 @@ private:
     std::atomic<bool> proxySyncInProgress { false };
 
     std::atomic<int> writeBackCounter { 0 };
+
+    /** Zaehler fuer Diagnose/Tests: `storeFxChainInExtraState()`-Laeufe. */
+    std::atomic<int> fxChainStoreCounter { 0 };
+
+    /** `currentChain` hat Live-Werte, die `extraState` noch nicht kennt (Message-Thread). */
+    bool fxChainDirty = false;
+
+    /** Gemeinsamer Kern der Modul-Setter: Engine, `currentChain`, Proxy; ohne Zustandsschreiben. */
+    bool applyModuleParam (int slot, int index, float engineeringValue);
+    bool applyModuleMix (int slot, float mix01);
+    bool applyModuleOutGain (int slot, float gain);
 
     /**
      * Baut `currentChain` aus `extraState` und schiebt sie in die Engine;

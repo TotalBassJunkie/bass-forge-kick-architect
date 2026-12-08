@@ -552,6 +552,8 @@ void ConvolverModule::rebuildKernel (bool synchronous)
     if (rawIr.getNumSamples() <= 0 || rawIr.getNumChannels() <= 0)
         return;
 
+    ++kernelRebuilds;
+
     juce::AudioBuffer<float> ir = rawIr;
 
     if (paramTargets[pReverse].load (std::memory_order_relaxed) > 0.5f)
@@ -741,10 +743,23 @@ void ConvolverModule::setDecayCurve (const float* values, int count)
     if (values == nullptr || count <= 0)
         return;
 
-    for (int i = 0; i < numCurvePoints; ++i)
-        decayCurve[(size_t) i] = values[juce::jmin (i, count - 1)];
+    // Audit H1/M18: Ein Zug an der EQ-Kurve schreibt die Decay-Kurve unveraendert
+    // mit. Das Neuberechnen der IR (Kopie, Stretch, Decay, Huellkurve) ist dann
+    // reine Verschwendung; nur eine echte Aenderung baut den Kernel neu.
+    bool changed = false;
 
-    if (rawIr.getNumSamples() > 0)
+    for (int i = 0; i < numCurvePoints; ++i)
+    {
+        const auto value = values[juce::jmin (i, count - 1)];
+
+        if (decayCurve[(size_t) i] != value)
+        {
+            decayCurve[(size_t) i] = value;
+            changed = true;
+        }
+    }
+
+    if (changed && rawIr.getNumSamples() > 0)
         rebuildKernel (false);
 }
 

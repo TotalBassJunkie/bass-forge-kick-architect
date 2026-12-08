@@ -82,6 +82,9 @@ public:
     // --- Diagnose / Tests -------------------------------------------------
     bool   hasImpulseResponse() const noexcept { return processedIrLength > 0; }
     int    currentIrLength() const noexcept { return processedIrLength; }
+
+    /** Wie oft der IR-Kernel seit dem Start neu berechnet wurde (Diagnose/Test, Audit H1/M18). */
+    int    kernelRebuildCount() const noexcept { return kernelRebuilds; }
     int    currentIrChannels() const noexcept { return processedIrChannels; }
     double currentIrSampleRate() const noexcept { return rawIrSampleRate; }
     bool   isTrueStereo() const noexcept { return rawIrChannels >= 4; }
@@ -154,6 +157,8 @@ private:
     void createEngines();
     void reprepareEngines();
     void rebuildKernel (bool synchronous);
+
+    int kernelRebuilds = 0;   ///< nur Message-Thread
     void loadKernelIntoEngines (IrKernel& kernel);
 
     /** H9: neutraler 2x1-Dirac ersetzt eine entfernte IR in den Engines. */

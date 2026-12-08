@@ -82,7 +82,64 @@ ModuleCard::ModuleCard (PluginProcessor& processor, int slot, Listener& owner)
     setSize (100, preferredHeight());
 }
 
-ModuleCard::~ModuleCard() = default;
+ModuleCard::~ModuleCard()
+{
+    // Ein Zug, der mit der Karte endet (Kettenumbau mitten in der Geste), schliesst
+    // Zustand und Undo-Schritt, damit nichts offen bleibt.
+    if (dragging || undoEditOpen)
+        finishDrag();
+}
+
+void ModuleCard::hookDrag (juce::Slider& slider)
+{
+    slider.onDragStart = [this] { dragging = true; };
+    slider.onDragEnd   = [this] { finishDrag(); };
+}
+
+void ModuleCard::writeValue (Edit what, int index, double value)
+{
+    if (dragging && ! undoEditOpen)
+    {
+        // Erste Aenderung des Zugs: Zustand VOR der Aenderung merken (ein
+        // `captureState()` je Zug). Ein Klick ohne Aenderung legt nichts an.
+        proc.beginStateEdit ("FX-Regler");
+        undoEditOpen = true;
+    }
+
+    const auto v = (float) value;
+
+    switch (what)
+    {
+        case Edit::param:
+            if (dragging) proc.setModuleParamLive (moduleSlot, index, v);
+            else          proc.setModuleParam (moduleSlot, index, v);
+            break;
+
+        case Edit::mix:
+            if (dragging) proc.setModuleMixLive (moduleSlot, v);
+            else          proc.setModuleMix (moduleSlot, v);
+            break;
+
+        case Edit::out:
+            if (dragging) proc.setModuleOutGainLive (moduleSlot, v);
+            else          proc.setModuleOutGain (moduleSlot, v);
+            break;
+    }
+}
+
+void ModuleCard::finishDrag()
+{
+    dragging = false;
+
+    // Der Endwert kommt genau einmal in den Ketten-Zustand.
+    proc.commitFxChainEdits();
+
+    if (undoEditOpen)
+    {
+        undoEditOpen = false;
+        proc.endStateEdit();
+    }
+}
 
 void ModuleCard::buildControls()
 {
@@ -149,15 +206,14 @@ void ModuleCard::buildControls()
         }
     }
 
-    mixSlider.onValueChange = [this]
-    {
-        proc.setModuleMix (moduleSlot, (float) mixSlider.getValue());
-    };
+    mixSlider.setComponentID ("fx_mix");
+    outSlider.setComponentID ("fx_out");
 
-    outSlider.onValueChange = [this]
-    {
-        proc.setModuleOutGain (moduleSlot, (float) outSlider.getValue());
-    };
+    mixSlider.onValueChange = [this] { writeValue (Edit::mix, 0, mixSlider.getValue()); };
+    outSlider.onValueChange = [this] { writeValue (Edit::out, 0, outSlider.getValue()); };
+
+    hookDrag (mixSlider);
+    hookDrag (outSlider);
 
     addAndMakeVisible (mixSlider);
     addAndMakeVisible (outSlider);
@@ -205,10 +261,14 @@ void ModuleCard::buildControls()
         const int index = (int) i;
         auto* raw = slider.get();
 
+        slider->setComponentID ("fx_p" + juce::String (index));
+
         slider->onValueChange = [this, index, raw]
         {
-            proc.setModuleParam (moduleSlot, index, (float) raw->getValue());
+            writeValue (Edit::param, index, raw->getValue());
         };
+
+        hookDrag (*slider);
 
         addAndMakeVisible (*slider);
         knobs.push_back (std::move (slider));

@@ -1600,6 +1600,13 @@ KickState PluginProcessor::captureState() const
         if (auto* p = apvts.getRawParameterValue (d.id))
             state.setParam (d.id, p->load());
 
+    // Live-Zug auf der FX-Seite: `extraState` kennt die Kette noch nicht; die
+    // Wahrheit liegt in `currentChain`. Round-Trip statt Zuweisung, damit der
+    // Snapshot eigene Baeume besitzt (kein Aliasing mit den Live-Werten).
+    if (fxChainDirty)
+        if (auto live = fxChainFromValueTree (fxChainToValueTree (currentChain)))
+            state.fxChain() = std::move (*live);
+
     // K2: Skalare, MIX und OUT GAIN aus der Engine in den Snapshot spiegeln.
     // Die Engine ist der Klang-Stand (auch nach Host-Automation); geschrieben
     // wird nur, was wirklich abweicht, damit exakte Preset-Doubles erhalten
@@ -1954,6 +1961,9 @@ void PluginProcessor::setFxChain (const FxChain& chain)
 
 void PluginProcessor::storeFxChainInExtraState()
 {
+    fxChainStoreCounter.fetch_add (1);
+    fxChainDirty = false;
+
     const juce::Identifier fxType ("FxChain");
     const juce::Identifier rootType ("BFKAKick");
 
@@ -1987,18 +1997,18 @@ FxModuleState* PluginProcessor::moduleStateFor (int slot) noexcept
     return &currentChain.modules[(size_t) slot];
 }
 
-void PluginProcessor::setModuleParam (int slot, int index, float engineeringValue)
+bool PluginProcessor::applyModuleParam (int slot, int index, float engineeringValue)
 {
     auto* moduleState = moduleStateFor (slot);
     auto* module      = fxChain.moduleAt (slot);
 
     if (moduleState == nullptr || module == nullptr)
-        return;
+        return false;
 
     const auto& descriptors = module->params();
 
     if (! juce::isPositiveAndBelow (index, (int) descriptors.size()))
-        return;
+        return false;
 
     const auto& desc     = descriptors[(size_t) index];
     const auto  clamped  = juce::jlimit (desc.minValue, desc.maxValue, engineeringValue);
@@ -2025,7 +2035,19 @@ void PluginProcessor::setModuleParam (int slot, int index, float engineeringValu
             break;
         }
 
-    storeFxChainInExtraState();
+    return true;
+}
+
+void PluginProcessor::setModuleParam (int slot, int index, float engineeringValue)
+{
+    if (applyModuleParam (slot, index, engineeringValue))
+        storeFxChainInExtraState();
+}
+
+void PluginProcessor::setModuleParamLive (int slot, int index, float engineeringValue)
+{
+    if (applyModuleParam (slot, index, engineeringValue))
+        fxChainDirty = true;
 }
 
 float PluginProcessor::getModuleParam (int slot, int index) const
@@ -2078,36 +2100,64 @@ void PluginProcessor::setModuleAttribute (int slot, const juce::String& id, doub
     storeFxChainInExtraState();
 }
 
-void PluginProcessor::setModuleMix (int slot, float mix01)
+bool PluginProcessor::applyModuleMix (int slot, float mix01)
 {
     auto* moduleState = moduleStateFor (slot);
 
     if (moduleState == nullptr)
-        return;
+        return false;
 
     const auto value = juce::jlimit (0.0f, 1.0f, mix01);
 
     fxChain.setModuleMix (slot, value);
     moduleState->mix = value;
     syncProxyFromModule (slot, FxParamBridge::kMixIndex);
-
-    storeFxChainInExtraState();
+    return true;
 }
 
-void PluginProcessor::setModuleOutGain (int slot, float gain)
+bool PluginProcessor::applyModuleOutGain (int slot, float gain)
 {
     auto* moduleState = moduleStateFor (slot);
 
     if (moduleState == nullptr)
-        return;
+        return false;
 
     const auto value = juce::jlimit (0.0f, 2.0f, gain);
 
     fxChain.setModuleOutGain (slot, value);
     moduleState->outGain = value;
     syncProxyFromModule (slot, FxParamBridge::kOutGainIndex);
+    return true;
+}
 
-    storeFxChainInExtraState();
+void PluginProcessor::setModuleMix (int slot, float mix01)
+{
+    if (applyModuleMix (slot, mix01))
+        storeFxChainInExtraState();
+}
+
+void PluginProcessor::setModuleOutGain (int slot, float gain)
+{
+    if (applyModuleOutGain (slot, gain))
+        storeFxChainInExtraState();
+}
+
+void PluginProcessor::setModuleMixLive (int slot, float mix01)
+{
+    if (applyModuleMix (slot, mix01))
+        fxChainDirty = true;
+}
+
+void PluginProcessor::setModuleOutGainLive (int slot, float gain)
+{
+    if (applyModuleOutGain (slot, gain))
+        fxChainDirty = true;
+}
+
+void PluginProcessor::commitFxChainEdits()
+{
+    if (fxChainDirty)
+        storeFxChainInExtraState();
 }
 
 void PluginProcessor::setModuleEnabled (int slot, bool shouldBeEnabled)

@@ -240,14 +240,14 @@ void MultibandView::mouseDrag (const juce::MouseEvent& event)
         const auto value = juce::jlimit (kLowMinHz,
                                          juce::jmin (kLowMaxHz, (float) highXOverHz * 0.95f),
                                          hz);
-        setParamValue ("x1", value);
+        setParamValueLive ("x1", value, "Multiband: Crossover");
         lowXOverHz = value;
     }
     else
     {
         const auto value = juce::jlimit (juce::jmax (kHighMinHz, (float) lowXOverHz * 1.05f),
                                          kHighMaxHz, hz);
-        setParamValue ("x2", value);
+        setParamValueLive ("x2", value, "Multiband: Crossover");
         highXOverHz = value;
     }
 
@@ -257,6 +257,9 @@ void MultibandView::mouseDrag (const juce::MouseEvent& event)
 void MultibandView::mouseUp (const juce::MouseEvent&)
 {
     activeHandle = Handle::none;
+
+    // Ein Zug = ein Ketten-Zustand und ein Undo-Schritt.
+    endUndoGesture();
 }
 
 void MultibandView::mouseMove (const juce::MouseEvent& event)

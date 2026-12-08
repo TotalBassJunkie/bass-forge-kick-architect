@@ -66,6 +66,18 @@ public:
 
 private:
     void buildControls();
+
+    /**
+     * Audit H1/M18 (FX-Seite): Ein Reglerzug ist EINE Aenderung. Im Zug gehen
+     * Parameter, MIX und OUT GAIN nur live in Modul, Kette und Host-Proxy; die
+     * Kette wird einmal am Zugende in den Zustand geschrieben und der Zug ist
+     * genau ein Undo-Schritt. Tippen, Mausrad und Tastatur schreiben je Aenderung.
+     */
+    enum class Edit { param, mix, out };
+
+    void writeValue (Edit what, int index, double value);
+    void finishDrag();
+    void hookDrag (juce::Slider& slider);
     void updatePowerLook();
     void paintDisplay (juce::Graphics& g, juce::Rectangle<int> area);
     void paintKnobLabels (juce::Graphics& g);
@@ -104,6 +116,9 @@ private:
     juce::Label  outLabel;
 
     std::vector<std::unique_ptr<juce::Slider>> knobs;
+
+    bool dragging      = false;   ///< ein Reglerzug laeuft
+    bool undoEditOpen  = false;   ///< `beginStateEdit()` ist offen
 
     /** Layout der Parameter-Zellen aus `resized()` (fuer die Namen im Kopf). */
     std::vector<juce::Rectangle<int>> knobAreas;
