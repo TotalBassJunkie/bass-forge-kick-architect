@@ -151,7 +151,8 @@ MidSideEqView::MidSideEqView (PluginProcessor& processor, int slotIndex)
 {
     // N37: Gruppe + Titel fuer die Steuerelemente ohne eigenen Text.
     ui::setAccessibleInfo (*this, "Mid/Side EQ editor",
-                           "Band nodes for the mid and side channel; edited with the mouse");
+                           "Band nodes for the mid and side channel; every band has frequency, gain, Q and type sliders. "
+                           "Bands are added and removed with the mouse only");
     widthSlider.setTitle ("Stereo width");
 
     widthSlider.setSliderStyle (juce::Slider::LinearHorizontal);
@@ -193,6 +194,69 @@ MidSideEqView::MidSideEqView (PluginProcessor& processor, int slotIndex)
     refreshControls();
 }
 
+void MidSideEqView::setNodeValue (int index, int slot, double value)
+{
+    if (index < 0 || index >= (int) nodes.size() || ! hasModule())
+        return;
+
+    proc.beginStateEdit ("Mid/Side-EQ: Band (Tastatur)");
+
+    auto& node = nodes[(size_t) index];
+
+    if (slot == 0)
+        node.freq = juce::jlimit (kMinHz, kMaxHz, value);
+    else if (slot == 1)
+        node.gain = juce::jlimit (kMinDb, kMaxDb, value);
+    else if (slot == 2)
+        node.q = juce::jlimit (kMinQ, kMaxQ, value);
+    else
+        node.kind = juce::jlimit (0, kNumKinds - 1, (int) std::lround (value));
+
+    writeBandsToModule (true);
+    proc.endStateEdit();
+}
+
+void MidSideEqView::syncAccessibility()
+{
+    syncNodeAccessors ((int) nodes.size(), [this] (int node)
+    {
+        const auto number = juce::String (node + 1);
+        std::vector<ui::AccessibleValueArea::Spec> specs (4);
+
+        const auto fill = [this, node] (ui::AccessibleValueArea::Spec& spec, int slot, const juce::String& title,
+                                        const juce::String& unit, double minValue, double maxValue,
+                                        bool logScale, double step)
+        {
+            spec.title    = title;
+            spec.unit     = unit;
+            spec.minValue = minValue;
+            spec.maxValue = maxValue;
+            spec.logScale = logScale;
+            spec.step     = step;
+            spec.get = [this, node, slot]
+            {
+                if (node >= (int) nodes.size())
+                    return 0.0;
+
+                const auto& n = nodes[(size_t) node];
+                return slot == 0 ? n.freq : (slot == 1 ? n.gain : (slot == 2 ? n.q : (double) n.kind));
+            };
+            spec.set = [this, node, slot] (double v) { setNodeValue (node, slot, v); };
+        };
+
+        fill (specs[0], 0, "Band " + number + " frequency", "Hz", kMinHz, kMaxHz, true, 0.0);
+        fill (specs[1], 1, "Band " + number + " gain", "dB", kMinDb, kMaxDb, false, 0.0);
+        fill (specs[2], 2, "Band " + number + " Q", {}, kMinQ, kMaxQ, true, 0.0);
+        fill (specs[3], 3, "Band " + number + " type", {}, 0.0, (double) (kNumKinds - 1), false, 1.0);
+        return specs;
+    });
+
+    placeNodeAccessors ([this] (int node, int)
+    {
+        return juce::Rectangle<int> (28, 28).withCentre (nodeCentre (node));
+    });
+}
+
 bool MidSideEqView::hasModule() const
 {
     return moduleAs<MidSideEqModule>() != nullptr;
@@ -225,6 +289,8 @@ int MidSideEqView::widthCaptionWidth (int rowWidth) noexcept
 
 void MidSideEqView::resized()
 {
+    syncAccessibility();
+
     auto row = rowArea (getLocalBounds().reduced (1));
     auto line = row.withSizeKeepingCentre (row.getWidth(), juce::jmin (kControlHeight, row.getHeight()));
 
@@ -269,7 +335,10 @@ void MidSideEqView::readBandsFromModule()
     const auto* module = moduleAs<MidSideEqModule>();
 
     if (module == nullptr)
+    {
+        syncAccessibility();
         return;
+    }
 
     const auto state = module->getState();
     const auto count = juce::jmin (maxBands, state.getNumChildren());
@@ -300,6 +369,8 @@ void MidSideEqView::readBandsFromModule()
 
         nodes.push_back (node);
     }
+
+    syncAccessibility();
 }
 
 void MidSideEqView::writeBandsToModule (bool writeBackNow)
@@ -334,6 +405,7 @@ void MidSideEqView::writeBandsToModule (bool writeBackNow)
     if (writeBackNow)
         flushStructureWriteBack();
 
+    syncAccessibility();
     repaint();
 }
 
@@ -400,6 +472,7 @@ void MidSideEqView::refresh()
     if (! hasModule())
     {
         nodes.clear();
+        syncAccessibility();
         return;
     }
 

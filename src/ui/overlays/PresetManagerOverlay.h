@@ -16,6 +16,8 @@
 #include <memory>
 #include <vector>
 
+#include "ui/Accessibility.h"
+
 namespace bfka
 {
 
@@ -120,6 +122,9 @@ private:
     void activateDuplicate();
     void activateTrash();
 
+    /** N37: je Preset ein Listeneintrag (Titel = Name, Enter laedt wie Doppelklick). */
+    void syncAccessibleRows();
+
     PresetManager& managerRef;
 
     juce::Label      titleLabel;
@@ -129,6 +134,7 @@ private:
     juce::TextButton trashButton     { "TRASH" };
     juce::TextButton closeButton     { "SCHLIESSEN" };
     juce::Label      statusLabel;
+    ui::AccessibleList presetList { "Presets" };
 
     int selected = -1;
     int firstVisible = 0;   ///< N31: Scroll-Versatz der Liste (Zeilen)

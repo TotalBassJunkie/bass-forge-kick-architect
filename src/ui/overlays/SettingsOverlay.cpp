@@ -23,6 +23,55 @@ SettingsOverlay::SettingsOverlay (Prefs& prefsToUse)
     // N37: Gruppe fuer Screenreader (Esc schliesst).
     ui::setAccessibleInfo (*this, "Settings", "Application settings grouped by section");
     setFocusContainerType (FocusContainerType::keyboardFocusContainer);
+
+    addAndMakeVisible (sectionList);
+    addAndMakeVisible (rowList);
+}
+
+void SettingsOverlay::syncAccessibleRows()
+{
+    // Abschnitte: Enter waehlt den Abschnitt (wie ein Klick).
+    const auto& names = Prefs::sections();
+
+    sectionList.resizeRows (names.size());
+
+    for (int i = 0; i < names.size(); ++i)
+    {
+        ui::AccessibleRow::Spec spec;
+        spec.title      = names[i];
+        spec.selected   = names[i] == activeSection;
+        spec.onActivate = [this, section = names[i]] { setActiveSection (section); };
+
+        auto& proxy = sectionList.row (i);
+        proxy.setSpec (std::move (spec));
+        proxy.setBounds (i < (int) sectionBounds.size() ? sectionBounds[(size_t) i] : juce::Rectangle<int>());
+    }
+
+    // Zeilen der aktiven Sektion; bool-Zeilen haben die Hauptaktion "umschalten".
+    const auto visible = visibleRowIndices();
+
+    rowList.resizeRows ((int) visible.size());
+
+    for (int i = 0; i < (int) visible.size(); ++i)
+    {
+        const auto  rowIndex = visible[(size_t) i];
+        const auto& row      = rows[(size_t) rowIndex];
+
+        ui::AccessibleRow::Spec spec;
+        spec.title       = row.label;
+        spec.description = displayValue (row);
+
+        if (row.type == "bool")
+        {
+            spec.checkable  = true;
+            spec.checked    = (bool) rowValue (rowIndex);
+            spec.onActivate = [this, rowIndex] { setRowValue (rowIndex, ! (bool) rowValue (rowIndex)); };
+        }
+
+        auto& proxy = rowList.row (i);
+        proxy.setSpec (std::move (spec));
+        proxy.setBounds (i < (int) rowBounds.size() ? rowBounds[(size_t) i] : juce::Rectangle<int>());
+    }
 }
 
 std::unique_ptr<juce::AccessibilityHandler> SettingsOverlay::createAccessibilityHandler()
@@ -83,6 +132,7 @@ void SettingsOverlay::setRowValue (int row, const juce::var& value)
     // N30: Ohne Speichern ueberlebt kein Schalter die Sitzung.
     prefs.save();
 
+    syncAccessibleRows();
     repaint();
 }
 
@@ -174,6 +224,8 @@ void SettingsOverlay::updateLayout()
         rowBounds.push_back (list.removeFromTop (kRowHeight));
         list.removeFromTop (kRowGap);
     }
+
+    syncAccessibleRows();
 }
 
 void SettingsOverlay::resized()

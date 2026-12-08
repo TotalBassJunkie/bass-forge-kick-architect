@@ -29,7 +29,7 @@ ConvolverView::ConvolverView (PluginProcessor& processor, int slotIndex)
 {
     // N37: Kurven sind keine Skalarparameter; Gruppe mit Titel, IR-Knopf hat Text.
     ui::setAccessibleInfo (*this, "Convolver editor",
-                           "Impulse response selection with EQ and decay curves; curves are edited with the mouse");
+                           "Impulse response selection with EQ and decay curves; every curve point has a slider");
 
     eqCurve.fill (0.0f);
     decayCurve.fill (1.0f);
@@ -159,8 +159,65 @@ juce::Rectangle<int> ConvolverView::decayArea (juce::Rectangle<int> contentArea)
     return area.withTrimmedTop (kCaptionHeight);
 }
 
+void ConvolverView::setCurveValue (int point, int slot, double value)
+{
+    if (point < 0 || point >= numPoints || moduleAs<ConvolverModule>() == nullptr)
+        return;
+
+    proc.beginStateEdit ("Convolver: Kurve (Tastatur)");
+
+    if (slot == 0)
+        eqCurve[(size_t) point] = (float) juce::jlimit (kEqMinDb, kEqMaxDb, value);
+    else
+        decayCurve[(size_t) point] = (float) juce::jlimit (kDecayMin, kDecayMax, value);
+
+    writeCurvesToModule (true);
+    proc.endStateEdit();
+    repaint();
+}
+
+void ConvolverView::syncAccessibility()
+{
+    syncNodeAccessors (numPoints, [this] (int point)
+    {
+        const auto number = juce::String (point + 1);
+        std::vector<ui::AccessibleValueArea::Spec> specs (2);
+
+        specs[0].title    = "EQ point " + number + " gain";
+        specs[0].unit     = "dB";
+        specs[0].minValue = kEqMinDb;
+        specs[0].maxValue = kEqMaxDb;
+        specs[0].get      = [this, point] { return (double) eqCurve[(size_t) point]; };
+        specs[0].set      = [this, point] (double v) { setCurveValue (point, 0, v); };
+
+        specs[1].title    = "Decay point " + number + " factor";
+        specs[1].minValue = kDecayMin;
+        specs[1].maxValue = kDecayMax;
+        specs[1].logScale = true;
+        specs[1].get      = [this, point] { return (double) decayCurve[(size_t) point]; };
+        specs[1].set      = [this, point] (double v) { setCurveValue (point, 1, v); };
+        return specs;
+    });
+
+    const auto content = getLocalBounds().reduced (1);
+
+    placeNodeAccessors ([this, content] (int point, int slot)
+    {
+        const auto area = slot == 0 ? eqArea (content) : decayArea (content);
+        const auto& values = slot == 0 ? eqCurve : decayCurve;
+        const auto x = juce::roundToInt ((float) area.getX()
+                                         + (float) area.getWidth() * (float) point / (float) (numPoints - 1));
+        const auto y = juce::roundToInt (slot == 0 ? valueToY (values[(size_t) point], area, kEqMinDb, kEqMaxDb, false)
+                                                   : valueToY (values[(size_t) point], area, kDecayMin, kDecayMax, true));
+
+        return juce::Rectangle<int> (24, 24).withCentre ({ x, y });
+    });
+}
+
 void ConvolverView::resized()
 {
+    syncAccessibility();
+
     const auto content = getLocalBounds().reduced (1);
     auto row = irRow (content);
 
@@ -234,6 +291,8 @@ void ConvolverView::readCurvesFromModule()
 
     readCurve ("Eq", eqCurve);
     readCurve ("Dc", decayCurve);
+
+    syncAccessibility();
 
     if (! convolver->hasImpulseResponse())
     {

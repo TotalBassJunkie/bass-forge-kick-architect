@@ -86,6 +86,37 @@ ui::AccessibleValueArea& ModuleStructureView::addParamAccessor (const juce::Stri
     return ref;
 }
 
+void ModuleStructureView::syncNodeAccessors (int nodeCount, const NodeSpecMaker& makeSpecs)
+{
+    nodeCount = juce::jmax (0, nodeCount);
+
+    if (nodeCount == nodeAccessorNodes)
+        return;
+
+    nodeAccessors.clear();
+    nodeAccessorNodes = nodeCount;
+
+    for (int node = 0; node < nodeCount; ++node)
+    {
+        auto specs = makeSpecs (node);
+
+        for (size_t slot = 0; slot < specs.size(); ++slot)
+        {
+            auto area = std::make_unique<ui::AccessibleValueArea> (std::move (specs[slot]));
+            area->setFillsParent (false);
+            addAndMakeVisible (*area);
+            nodeAccessors.push_back ({ node, (int) slot, std::move (area) });
+        }
+    }
+}
+
+void ModuleStructureView::placeNodeAccessors (
+    const std::function<juce::Rectangle<int> (int node, int slot)>& boundsFor)
+{
+    for (auto& proxy : nodeAccessors)
+        proxy.area->setBounds (boundsFor (proxy.node, proxy.slot));
+}
+
 void ModuleStructureView::beginUndoGesture (const juce::String& name)
 {
     if (undoGestureOpen)

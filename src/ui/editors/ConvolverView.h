@@ -72,6 +72,11 @@ private:
     void readCurvesFromModule();
     void writeCurvesToModule (bool writeBackNow);
 
+    /** N37: Wert-Slot 0 = EQ-Gain, 1 = Decay-Faktor eines Stuetzpunkts; ein Undo-Schritt wie die Maus. */
+    void setCurveValue (int point, int slot, double value);
+    /** N37: je Stuetzpunkt zwei Slider-Stellvertreter (einmal anlegen) und Platzierung. */
+    void syncAccessibility();
+
     void paintCurve (juce::Graphics& g, juce::Rectangle<int> area,
                      const std::array<float, numPoints>& values,
                      double minValue, double maxValue, bool logarithmic,

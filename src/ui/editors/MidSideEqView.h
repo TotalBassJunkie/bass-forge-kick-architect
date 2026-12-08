@@ -98,6 +98,11 @@ private:
     void removeNode (int index);
     void refreshControls();
 
+    /** N37: Wert-Slot 0 Frequenz, 1 Gain, 2 Q, 3 Bandtyp; ein Undo-Schritt wie bei der Maus. */
+    void setNodeValue (int index, int slot, double value);
+    /** N37: Slider-Stellvertreter je Band (neu bei geaenderter Bandzahl) und Platzierung. */
+    void syncAccessibility();
+
     std::vector<Node> nodes;
 
     juce::Slider     widthSlider;

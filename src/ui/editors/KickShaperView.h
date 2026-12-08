@@ -51,6 +51,7 @@ public:
     juce::Point<int> pointCentre (int index) const;
 
     void paintContent (juce::Graphics& g, juce::Rectangle<int> contentArea) override;
+    void resized() override;
 
     void mouseDown (const juce::MouseEvent& event) override;
     void mouseDrag (const juce::MouseEvent& event) override;
@@ -76,6 +77,15 @@ private:
     void writePointsToModule (bool writeBackNow);
     /** Setzt den Punkt `index` auf die Mausposition (geklemmt, ohne Umsortieren). */
     void dragPointTo (int index, juce::Point<int> position);
+
+    /** `x` auf den Bereich zwischen den Nachbarn von `index` klemmen. */
+    double clampPointX (int index, double x) const;
+
+    /** N37: Wert-Slot 0 = x, 1 = y, 2 = Segmenttyp; ein Undo-Schritt, wie die Maus. */
+    void setPointValue (int index, int slot, double value);
+
+    /** N37: Slider-Stellvertreter je Punkt neu aufbauen (bei neuer Punktzahl) und platzieren. */
+    void syncAccessibility();
 
     std::vector<KickShaperModule::Pt> points;
     int draggedPoint = -1;

@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "core/Prefs.h"
+#include "ui/Accessibility.h"
 
 namespace bfka
 {
@@ -60,6 +61,8 @@ protected:
 
 private:
     void updateLayout();
+    /** N37: Abschnitte und sichtbare Zeilen als Listeneintraege fuer Screenreader. */
+    void syncAccessibleRows();
     void setActiveSection (const juce::String& section);
     std::vector<int> visibleRowIndices() const;
     juce::String displayValue (const SettingsRow& row) const;
@@ -73,6 +76,9 @@ private:
     juce::Rectangle<int> rowsArea;
     std::vector<juce::Rectangle<int>> sectionBounds;
     std::vector<juce::Rectangle<int>> rowBounds;
+
+    ui::AccessibleList sectionList { "Settings sections" };
+    ui::AccessibleList rowList     { "Settings rows" };
 
     static constexpr int kPadding      = 16;
     static constexpr int kTitleHeight  = 38;

@@ -7,10 +7,16 @@
 #include <memory>
 
 #include "core/Prefs.h"
+#include "fx/modules/ConvolverModule.h"
+#include "fx/modules/KickShaperModule.h"
+#include "fx/modules/MidSideEqModule.h"
 #include "plugin/PluginProcessor.h"
 #include "ui/Accessibility.h"
 #include "ui/ModuleStructureView.h"
+#include "ui/editors/ConvolverView.h"
 #include "ui/editors/DynamicEqView.h"
+#include "ui/editors/KickShaperView.h"
+#include "ui/editors/MidSideEqView.h"
 #include "ui/editors/MultibandView.h"
 #include "ui/overlays/AddPartOverlay.h"
 #include "ui/overlays/DialogHost.h"
@@ -339,4 +345,370 @@ TEST_CASE ("A11y: Library-Overlay nimmt Tastaturfokus und schliesst mit Esc", "[
 
     CHECK (library.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey)));
     CHECK (closed);
+}
+
+// ---------------------------------------------------------------------------
+// N37 Rest: Kurven-/Knoten-Editoren und Listen-Overlays
+// ---------------------------------------------------------------------------
+namespace
+{
+    juce::AccessibilityValueInterface* valueOf (juce::Component& root, const juce::String& title)
+    {
+        auto* component = findByTitle (root, title);
+
+        if (component == nullptr)
+            return nullptr;
+
+        auto* handler = component->getAccessibilityHandler();
+
+        if (handler == nullptr || handler->getRole() != juce::AccessibilityRole::slider)
+            return nullptr;
+
+        return handler->getValueInterface();
+    }
+
+    juce::ValueTree makeBand (int kind, double freq, double gain, int ch)
+    {
+        juce::ValueTree band (juce::Identifier ("Band"));
+        band.setProperty ("kind", kind, nullptr);
+        band.setProperty ("f", freq, nullptr);
+        band.setProperty ("q", 0.9, nullptr);
+        band.setProperty ("g", gain, nullptr);
+        band.setProperty ("dyn", 0.0, nullptr);
+        band.setProperty ("ch", ch, nullptr);
+        return band;
+    }
+
+    void setBands (PluginProcessor& proc, int count)
+    {
+        auto* module = dynamic_cast<MidSideEqModule*> (proc.getModule (0));
+        REQUIRE (module != nullptr);
+
+        juce::ValueTree tree (juce::Identifier ("Module"));
+
+        for (int i = 0; i < count; ++i)
+            tree.appendChild (makeBand (0, 100.0 * (i + 1), 0.0, i % 2), nullptr);
+
+        module->setState (tree);
+        proc.writeBackModuleStates();
+    }
+
+    double bandValue (PluginProcessor& proc, int index, const char* name)
+    {
+        auto* module = dynamic_cast<MidSideEqModule*> (proc.getModule (0));
+        REQUIRE (module != nullptr);
+        return (double) module->getState().getChild (index).getProperty (juce::Identifier (name));
+    }
+} // namespace
+
+TEST_CASE ("A11y: Kick-Shaper-Huellkurve hat je Punktwert einen Slider, undo-faehig", "[ui][a11y][n37]")
+{
+    JuceGuiScope gui;
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 128);
+
+    FxChain chain;
+    chain.modules.push_back (makeModule ("shaper"));
+    proc.setFxChain (chain);
+
+    auto* shaper = dynamic_cast<KickShaperModule*> (proc.getModule (0));
+    REQUIRE (shaper != nullptr);
+    shaper->setEnvelopePoints ({ { 0.0, 0.2, 0 }, { 0.4, 1.0, 0 }, { 1.0, 0.0, 0 } });
+    proc.writeBackModuleStates();
+
+    KickShaperView view (proc, 0);
+    DesktopWindow host;
+    REQUIRE (host.window.getPeer() != nullptr);
+    host.add (view);
+
+    REQUIRE (view.pointCount() == 3);
+    CHECK (view.nodeAccessorCount() == 9);
+
+    for (int n = 1; n <= 3; ++n)
+        for (const char* what : { "position", "level", "segment type" })
+            CHECK (valueOf (view, "Envelope point " + juce::String (n) + " " + what) != nullptr);
+
+    // Fokusflaeche liegt um den Griff, nicht auf der ganzen Ansicht.
+    auto* area = findByTitle (view, "Envelope point 2 level");
+    REQUIRE (area != nullptr);
+    CHECK (area->getWidth() < view.getWidth() / 2);
+    CHECK (area->getBounds().contains (view.pointCentre (1)));
+
+    auto currentModule = [&] { return dynamic_cast<KickShaperModule*> (proc.getModule (0)); };
+
+    auto* position = valueOf (view, "Envelope point 2 position");
+    auto* level    = valueOf (view, "Envelope point 2 level");
+    auto* type     = valueOf (view, "Envelope point 2 segment type");
+    REQUIRE (position != nullptr);
+    REQUIRE (level != nullptr);
+    REQUIRE (type != nullptr);
+
+    REQUIRE_FALSE (proc.canUndo());
+
+    position->setValue (0.6);
+    CHECK (currentModule()->envelopePoints()[1].x == Catch::Approx (0.6));
+    CHECK (proc.canUndo());
+
+    // Nachbarn bleiben Grenzen (Reihenfolge sortiert).
+    position->setValue (1.0);
+    CHECK (currentModule()->envelopePoints()[1].x < currentModule()->envelopePoints()[2].x);
+
+    level->setValue (0.5);
+    CHECK (currentModule()->envelopePoints()[1].y == Catch::Approx (0.5));
+
+    type->setValue (2.0);
+    CHECK (currentModule()->envelopePoints()[1].t == 2);
+
+    // Undo macht den letzten Schritt (Segmenttyp) rueckgaengig.
+    REQUIRE (proc.undo());
+    CHECK (currentModule()->envelopePoints()[1].t == 0);
+    CHECK (currentModule()->envelopePoints()[1].y == Catch::Approx (0.5));
+}
+
+TEST_CASE ("A11y: Mid/Side-EQ-Baender haben Slider, Zahl folgt dem Zustand", "[ui][a11y][n37]")
+{
+    JuceGuiScope gui;
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 128);
+
+    FxChain chain;
+    chain.modules.push_back (makeModule ("mseq"));
+    proc.setFxChain (chain);
+    setBands (proc, 3);
+
+    MidSideEqView view (proc, 0);
+    DesktopWindow host;
+    REQUIRE (host.window.getPeer() != nullptr);
+    host.add (view);
+
+    REQUIRE (view.nodeCount() == 3);
+    CHECK (view.nodeAccessorCount() == 12);
+
+    for (int n = 1; n <= 3; ++n)
+        for (const char* what : { "frequency", "gain", "Q", "type" })
+            CHECK (valueOf (view, "Band " + juce::String (n) + " " + what) != nullptr);
+
+    auto* freq = valueOf (view, "Band 2 frequency");
+    auto* gain = valueOf (view, "Band 2 gain");
+    auto* q    = valueOf (view, "Band 2 Q");
+    auto* kind = valueOf (view, "Band 2 type");
+    REQUIRE (freq != nullptr);
+    REQUIRE (gain != nullptr);
+    REQUIRE (q != nullptr);
+    REQUIRE (kind != nullptr);
+
+    REQUIRE_FALSE (proc.canUndo());
+
+    freq->setValue (750.0);
+    CHECK (bandValue (proc, 1, "f") == Catch::Approx (750.0));
+    CHECK (proc.canUndo());
+
+    gain->setValue (-6.0);
+    CHECK (bandValue (proc, 1, "g") == Catch::Approx (-6.0));
+
+    q->setValue (2.0);
+    CHECK (bandValue (proc, 1, "q") == Catch::Approx (2.0));
+
+    kind->setValue (5.0);
+    CHECK ((int) bandValue (proc, 1, "kind") == 5);
+    CHECK (kind->getCurrentValueAsString() == "5");
+
+    REQUIRE (proc.undo());
+    CHECK ((int) bandValue (proc, 1, "kind") == 0);
+    CHECK (bandValue (proc, 1, "q") == Catch::Approx (2.0));
+
+    // Aenderung der Bandzahl (Maus/Preset): die Slider folgen nach refresh().
+    setBands (proc, 2);
+    view.refresh();
+    CHECK (view.nodeAccessorCount() == 8);
+    CHECK (findByTitle (view, "Band 3 gain") == nullptr);
+    CHECK (findByTitle (view, "Band 2 gain") != nullptr);
+}
+
+TEST_CASE ("A11y: Convolver-Kurven haben je Stuetzpunkt Slider, undo-faehig", "[ui][a11y][n37]")
+{
+    JuceGuiScope gui;
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 128);
+
+    FxChain chain;
+    chain.modules.push_back (makeModule ("reverb"));
+    proc.setFxChain (chain);
+
+    ConvolverView view (proc, 0);
+    DesktopWindow host;
+    REQUIRE (host.window.getPeer() != nullptr);
+    host.add (view);
+
+    CHECK (view.nodeAccessorCount() == 22);
+
+    for (int n = 1; n <= 11; ++n)
+    {
+        CHECK (valueOf (view, "EQ point " + juce::String (n) + " gain") != nullptr);
+        CHECK (valueOf (view, "Decay point " + juce::String (n) + " factor") != nullptr);
+    }
+
+    const auto curveValue = [&] (const char* child, int index)
+    {
+        auto* module = dynamic_cast<ConvolverModule*> (proc.getModule (0));
+        REQUIRE (module != nullptr);
+        return (double) module->getState().getChildWithName (juce::Identifier (child))
+                   .getChild (index).getProperty (juce::Identifier ("y"));
+    };
+
+    auto* eq    = valueOf (view, "EQ point 4 gain");
+    auto* decay = valueOf (view, "Decay point 4 factor");
+    REQUIRE (eq != nullptr);
+    REQUIRE (decay != nullptr);
+
+    const auto eqBefore    = curveValue ("Eq", 3);
+    const auto decayBefore = curveValue ("Dc", 3);
+
+    REQUIRE_FALSE (proc.canUndo());
+
+    eq->setValue (6.0);
+    CHECK (curveValue ("Eq", 3) == Catch::Approx (6.0).margin (0.01));
+    CHECK (proc.canUndo());
+
+    decay->setValue (1.5);
+    CHECK (curveValue ("Dc", 3) == Catch::Approx (1.5).margin (0.01));
+
+    decay->setValue (50.0);   // geklemmt auf den Bereich
+    CHECK (decay->getCurrentValue() <= 2.0 + 1.0e-6);
+
+    REQUIRE (proc.undo());
+    REQUIRE (proc.undo());
+    REQUIRE (proc.undo());
+    CHECK (curveValue ("Eq", 3) == Catch::Approx (eqBefore).margin (0.01));
+    CHECK (curveValue ("Dc", 3) == Catch::Approx (decayBefore).margin (0.01));
+}
+
+TEST_CASE ("A11y: Settings-Overlay: Abschnitte und Zeilen sind Listeneintraege", "[ui][a11y][overlay][n37]")
+{
+    JuceGuiScope gui;
+
+    const auto tempDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                             .getChildFile ("bfka-a11y-tests")
+                             .getChildFile (juce::String (juce::Random::getSystemRandom().nextInt64()));
+    tempDir.createDirectory();
+
+    {
+        Prefs prefs (tempDir.getChildFile ("prefs.json"));
+        SettingsOverlay settings (prefs);
+
+        const auto first  = Prefs::sections()[0];
+        const auto second = Prefs::sections()[1];
+
+        settings.setRows ({ { first,  "a11y.flag",  "Safe mode", "bool" },
+                            { first,  "a11y.count", "Buffer size", "number" },
+                            { second, "a11y.other", "Other row", "text" } });
+
+        DesktopWindow host;
+        REQUIRE (host.window.getPeer() != nullptr);
+        host.add (settings);
+
+        auto* sections = findByTitle (settings, "Settings sections");
+        auto* rows     = findByTitle (settings, "Settings rows");
+        REQUIRE (sections != nullptr);
+        REQUIRE (rows != nullptr);
+        CHECK (sections->getAccessibilityHandler()->getRole() == juce::AccessibilityRole::list);
+        CHECK (rows->getAccessibilityHandler()->getRole() == juce::AccessibilityRole::list);
+
+        auto* flag = findByTitle (settings, "Safe mode");
+        auto* count = findByTitle (settings, "Buffer size");
+        REQUIRE (flag != nullptr);
+        REQUIRE (count != nullptr);
+        CHECK (findByTitle (settings, "Other row") == nullptr);   // andere Sektion
+        CHECK (flag->getAccessibilityHandler()->getRole() == juce::AccessibilityRole::listItem);
+        CHECK (flag->getWidth() > 50);
+        CHECK (flag->getHeight() < 60);
+
+        // bool-Zeile: Hauptaktion schaltet um (Screenreader-"press" und Enter).
+        CHECK (flag->getAccessibilityHandler()->getActions().contains (juce::AccessibilityActionType::press));
+        CHECK_FALSE (count->getAccessibilityHandler()->getActions().contains (juce::AccessibilityActionType::press));
+        CHECK_FALSE ((bool) settings.rowValue (0));
+        CHECK_FALSE (flag->getAccessibilityHandler()->getCurrentState().isChecked());
+
+        CHECK (flag->getAccessibilityHandler()->getActions().invoke (juce::AccessibilityActionType::press));
+        CHECK ((bool) settings.rowValue (0));
+        CHECK (flag->getAccessibilityHandler()->getCurrentState().isChecked());
+
+        CHECK (flag->keyPressed (juce::KeyPress (juce::KeyPress::returnKey)));
+        CHECK_FALSE ((bool) settings.rowValue (0));
+        CHECK_FALSE (count->keyPressed (juce::KeyPress (juce::KeyPress::returnKey)));
+
+        // Abschnitt: Enter waehlt ihn, die Zeilenliste wechselt.
+        auto* sectionItem = findByTitle (*sections, second);
+        REQUIRE (sectionItem != nullptr);
+        CHECK (sectionItem->keyPressed (juce::KeyPress (juce::KeyPress::returnKey)));
+        CHECK (findByTitle (settings, "Other row") != nullptr);
+        CHECK (findByTitle (settings, "Safe mode") == nullptr);
+        CHECK (findByTitle (*sections, second)->getAccessibilityHandler()->getCurrentState().isSelected());
+    }
+
+    tempDir.deleteRecursively();
+}
+
+TEST_CASE ("A11y: Preset-Manager: Zeilen tragen Namen, Fokus waehlt, Enter laedt", "[ui][a11y][overlay][n37]")
+{
+    JuceGuiScope gui;
+
+    const auto tempDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                             .getChildFile ("bfka-a11y-tests")
+                             .getChildFile (juce::String (juce::Random::getSystemRandom().nextInt64()));
+    tempDir.createDirectory();
+
+    {
+        for (const auto* name : { "Alpha", "Beta", "Gamma" })
+            tempDir.getChildFile (juce::String (name) + ".bfkapreset").replaceWithText ("preset");
+
+        PresetManager manager (tempDir);
+        PresetManagerOverlay presets (manager);
+
+        juce::String loaded;
+        presets.onPresetActivated = [&] (const juce::File& file) { loaded = file.getFileNameWithoutExtension(); };
+
+        DesktopWindow host;
+        REQUIRE (host.window.getPeer() != nullptr);
+        host.add (presets);
+
+        auto* list = findByTitle (presets, "Presets");
+        REQUIRE (list != nullptr);
+        CHECK (list->getAccessibilityHandler()->getRole() == juce::AccessibilityRole::list);
+
+        auto* alpha = dynamic_cast<ui::AccessibleRow*> (findByTitle (presets, "Alpha"));
+        auto* beta  = dynamic_cast<ui::AccessibleRow*> (findByTitle (presets, "Beta"));
+        auto* gamma = dynamic_cast<ui::AccessibleRow*> (findByTitle (presets, "Gamma"));
+        REQUIRE (alpha != nullptr);
+        REQUIRE (beta != nullptr);
+        REQUIRE (gamma != nullptr);
+        CHECK (alpha->getAccessibilityHandler()->getRole() == juce::AccessibilityRole::listItem);
+        CHECK (beta->getBounds() == presets.visibleRowBounds (1));
+
+        // Erste Zeile ist vorgewaehlt.
+        CHECK (alpha->getAccessibilityHandler()->getCurrentState().isSelected());
+
+        // Fokus per Tastatur/Screenreader waehlt die Zeile (Umbenennen etc. treffen sie).
+        gamma->focusGained (juce::Component::focusChangedDirectly);
+        CHECK (presets.selectedRow() == 2);
+        CHECK (gamma->getAccessibilityHandler()->getCurrentState().isSelected());
+        CHECK_FALSE (alpha->getAccessibilityHandler()->getCurrentState().isSelected());
+
+        // Enter / "press" laden das Preset wie ein Doppelklick.
+        CHECK (beta->keyPressed (juce::KeyPress (juce::KeyPress::returnKey)));
+        CHECK (loaded == "Beta");
+
+        loaded.clear();
+        CHECK (alpha->getAccessibilityHandler()->getActions().invoke (juce::AccessibilityActionType::press));
+        CHECK (loaded == "Alpha");
+
+        // Nach einer Aktion folgt die Liste dem Manager (Papierkorb).
+        presets.selectRow (0);
+        juce::String error;
+        REQUIRE (presets.trashSelected (error));
+        CHECK (findByTitle (presets, "Alpha") == nullptr);
+        CHECK (findByTitle (presets, "Beta") != nullptr);
+    }
+
+    tempDir.deleteRecursively();
 }

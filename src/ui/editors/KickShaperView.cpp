@@ -48,7 +48,97 @@ KickShaperView::KickShaperView (PluginProcessor& processor, int slotIndex)
     // N37: Die Huellkurve hat dynamisch viele Knoten (kein Skalarparameter);
     // sie bleibt eine benannte Gruppe, Bearbeitung nur mit der Maus.
     ui::setAccessibleInfo (*this, "Kick shaper envelope editor",
-                           "Envelope curve with draggable points; edited with the mouse");
+                           "Envelope curve points; every point has position, level and segment type sliders. "
+                           "Points are added and removed with the mouse only");
+    syncAccessibility();
+}
+
+void KickShaperView::resized()
+{
+    syncAccessibility();
+}
+
+double KickShaperView::clampPointX (int index, double x) const
+{
+    auto minX = 0.0;
+    auto maxX = 1.0;
+
+    if (index > 0)
+        minX = points[(size_t) index - 1].x + kMinPointGap;
+
+    if (index + 1 < (int) points.size())
+        maxX = points[(size_t) (index + 1)].x - kMinPointGap;
+
+    minX = juce::jlimit (0.0, 1.0, minX);
+    maxX = juce::jlimit (0.0, 1.0, maxX);
+
+    if (minX > maxX)
+    {
+        const auto middle = 0.5 * (minX + maxX);
+        minX = middle;
+        maxX = middle;
+    }
+
+    return juce::jlimit (minX, maxX, x);
+}
+
+void KickShaperView::setPointValue (int index, int slot, double value)
+{
+    if (index < 0 || index >= (int) points.size() || moduleAs<KickShaperModule>() == nullptr)
+        return;
+
+    // Wie jede Strukturaktion der Maus: ein Undo-Schritt.
+    proc.beginStateEdit ("Shaper: Punkt (Tastatur)");
+
+    auto& point = points[(size_t) index];
+
+    if (slot == 0)
+        point.x = clampPointX (index, value);
+    else if (slot == 1)
+        point.y = juce::jlimit (0.0, 1.0, value);
+    else
+        point.t = juce::jlimit (0, KickShaperModule::kNumSegmentTypes - 1, (int) std::lround (value));
+
+    writePointsToModule (true);
+    proc.endStateEdit();
+    repaint();
+}
+
+void KickShaperView::syncAccessibility()
+{
+    syncNodeAccessors ((int) points.size(), [this] (int node)
+    {
+        const auto number = juce::String (node + 1);
+        std::vector<ui::AccessibleValueArea::Spec> specs (3);
+
+        const auto fill = [this, node] (ui::AccessibleValueArea::Spec& spec, int slot, const juce::String& title,
+                                        double maxValue, double step)
+        {
+            spec.title    = title;
+            spec.maxValue = maxValue;
+            spec.step     = step;
+            spec.get = [this, node, slot]
+            {
+                if (node >= (int) points.size())
+                    return 0.0;
+
+                const auto& p = points[(size_t) node];
+                return slot == 0 ? p.x : (slot == 1 ? p.y : (double) p.t);
+            };
+            spec.set = [this, node, slot] (double v) { setPointValue (node, slot, v); };
+        };
+
+        fill (specs[0], 0, "Envelope point " + number + " position", 1.0, 0.0);
+        fill (specs[1], 1, "Envelope point " + number + " level", 1.0, 0.0);
+        fill (specs[2], 2, "Envelope point " + number + " segment type",
+              (double) (KickShaperModule::kNumSegmentTypes - 1), 1.0);
+        return specs;
+    });
+
+    placeNodeAccessors ([this] (int node, int)
+    {
+        return juce::Rectangle<int> (24, 24).withCentre (pointCentre (node));
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -107,6 +197,7 @@ void KickShaperView::readPointsFromModule()
     if (module == nullptr)
     {
         points.clear();
+        syncAccessibility();
         return;
     }
 
@@ -130,6 +221,8 @@ void KickShaperView::readPointsFromModule()
     std::stable_sort (points.begin(), points.end(),
                       [] (const KickShaperModule::Pt& a, const KickShaperModule::Pt& b)
                       { return a.x < b.x; });
+
+    syncAccessibility();
 }
 
 void KickShaperView::writePointsToModule (bool writeBackNow)
@@ -147,6 +240,8 @@ void KickShaperView::writePointsToModule (bool writeBackNow)
     // Drags erst bei mouseUp.
     if (writeBackNow)
         flushStructureWriteBack();
+
+    syncAccessibility();
 }
 
 juce::Point<int> KickShaperView::pointCentre (int index) const
@@ -310,26 +405,7 @@ void KickShaperView::dragPointTo (int index, juce::Point<int> position)
 
     // x bleibt zwischen den Nachbarn, damit die Punkte sortiert bleiben und
     // beim Ziehen nicht die Reihenfolge tauschen.
-    auto minX = 0.0;
-    auto maxX = 1.0;
-
-    if (index > 0)
-        minX = points[(size_t) index - 1].x + kMinPointGap;
-
-    if (index + 1 < (int) points.size())
-        maxX = points[(size_t) (index + 1)].x - kMinPointGap;
-
-    minX = juce::jlimit (0.0, 1.0, minX);
-    maxX = juce::jlimit (0.0, 1.0, maxX);
-
-    if (minX > maxX)
-    {
-        const auto middle = 0.5 * (minX + maxX);
-        minX = middle;
-        maxX = middle;
-    }
-
-    point.x = juce::jlimit (minX, maxX, positionForX ((float) position.x, area));
+    point.x = clampPointX (index, positionForX ((float) position.x, area));
     point.y = juce::jlimit (0.0, 1.0, valueForY ((float) position.y, area));
     point.t = juce::jlimit (0, KickShaperModule::kNumSegmentTypes - 1, point.t);
 

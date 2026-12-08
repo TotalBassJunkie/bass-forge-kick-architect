@@ -291,6 +291,7 @@ PresetManagerOverlay::PresetManagerOverlay (PresetManager& managerToUse)
     statusLabel.setFont (ui::theme::smallFont());
     statusLabel.setColour (juce::Label::textColourId, ui::theme::textDim);
     addAndMakeVisible (statusLabel);
+    addAndMakeVisible (presetList);
 
     managerRef.refresh();
     syncFromManager();
@@ -301,6 +302,40 @@ PresetManagerOverlay::~PresetManagerOverlay() = default;
 std::unique_ptr<juce::AccessibilityHandler> PresetManagerOverlay::createAccessibilityHandler()
 {
     return ui::makeGroupHandler (*this);
+}
+
+void PresetManagerOverlay::syncAccessibleRows()
+{
+    const auto& entries = managerRef.entries();
+
+    presetList.resizeRows ((int) entries.size());
+
+    for (int row = 0; row < (int) entries.size(); ++row)
+    {
+        ui::AccessibleRow::Spec spec;
+        spec.title    = entries[(size_t) row].name;
+        spec.selected = row == selected;
+
+        // Fokus waehlt die Zeile, damit Umbenennen/Duplizieren/Papierkorb sie treffen.
+        spec.onFocus = [this, row]
+        {
+            if (row != selected)
+                selectRow (row);
+        };
+
+        // Hauptaktion wie der Doppelklick: Preset laden (Callback wird erst spaeter gesetzt).
+        spec.onActivate = [this, row]
+        {
+            const auto& current = managerRef.entries();
+
+            if (row < (int) current.size() && onPresetActivated != nullptr)
+                onPresetActivated (current[(size_t) row].file);
+        };
+
+        auto& proxy = presetList.row (row);
+        proxy.setSpec (std::move (spec));
+        proxy.setBounds (rowArea (row));
+    }
 }
 
 int PresetManagerOverlay::rowCount() const
@@ -329,6 +364,7 @@ void PresetManagerOverlay::selectRow (int row)
 
     ensureSelectionVisible();
     updateStatusText();
+    syncAccessibleRows();
     repaint();
 }
 
@@ -345,6 +381,7 @@ void PresetManagerOverlay::syncFromManager()
 
     ensureSelectionVisible();
     updateStatusText();
+    syncAccessibleRows();
     repaint();
 }
 
@@ -655,6 +692,7 @@ void PresetManagerOverlay::resized()
 
     // N31: nach einer Groessenaenderung Auswahl wieder ins Fenster holen.
     ensureSelectionVisible();
+    syncAccessibleRows();
 }
 
 bool PresetManagerOverlay::keyPressed (const juce::KeyPress& key)
@@ -712,6 +750,7 @@ void PresetManagerOverlay::mouseWheelMove (const juce::MouseEvent& event,
 
     firstVisible -= steps;
     clampFirstVisible();
+    syncAccessibleRows();
     repaint();
 }
 

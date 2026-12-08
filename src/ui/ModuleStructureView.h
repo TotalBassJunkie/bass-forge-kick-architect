@@ -36,6 +36,10 @@ public:
 
     /** Der Kettenplatz kann sich nach einem Rebuild geaendert haben. */
     int  slot() const noexcept { return moduleSlot; }
+
+    /** N37: Anzahl der Knoten-Slider-Stellvertreter (Diagnose/Test). */
+    int nodeAccessorCount() const noexcept { return (int) nodeAccessors.size(); }
+
     void setSlot (int newSlot) noexcept { moduleSlot = newSlot; }
 
     /** Standardhoehe dieser Ansicht (Karte fragt danach). */
@@ -88,6 +92,19 @@ protected:
                                                bool logScale = false,
                                                std::function<double (double)> clampValue = {});
 
+    /**
+     * Knoten-Editoren (Werte nicht als Skalarparam): je Knoten liefert `makeSpecs`
+     * die Slider-Specs (einer je bearbeitbarem Wert). Die Stellvertreter werden nur
+     * neu aufgebaut, wenn sich die Knotenzahl aendert. Schreiben soll im `set` ueber
+     * denselben Pfad wie die Maus laufen (Undo, Modul, Writeback).
+     */
+    using NodeSpecMaker = std::function<std::vector<ui::AccessibleValueArea::Spec> (int node)>;
+    void syncNodeAccessors (int nodeCount, const NodeSpecMaker& makeSpecs);
+
+    /** Setzt die Grenzen der Knoten-Stellvertreter (Knoten, Wert-Slot) -> Rechteck. */
+    void placeNodeAccessors (const std::function<juce::Rectangle<int> (int node, int slot)>& boundsFor);
+
+
     std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override;
 
     /** Modulzeiger als `T*` (nullptr, wenn der Platz leer/falscher Typ ist). */
@@ -105,6 +122,16 @@ private:
     bool structureDirty  = false;
 
     std::vector<std::unique_ptr<ui::AccessibleValueArea>> accessors;
+
+    struct NodeProxy
+    {
+        int node = 0;
+        int slot = 0;
+        std::unique_ptr<ui::AccessibleValueArea> area;
+    };
+
+    std::vector<NodeProxy> nodeAccessors;
+    int nodeAccessorNodes = -1;
 };
 
 /**
