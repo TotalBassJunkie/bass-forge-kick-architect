@@ -133,6 +133,22 @@ void SampleVoice::setSettings (const VoiceSettings& newSettings)
 {
     voiceSettings = newSettings;
 
+    // Pegel: laeuft die Voice, auf den neuen Wert rampen; sonst direkt setzen.
+    {
+        const auto target = voiceSettings.gainLinear;
+
+        if (active && std::isfinite (target) && std::isfinite (currentGain) && target != currentGain)
+        {
+            gainRampLeft = kGainRampSamples;
+            gainStep     = (target - currentGain) / (float) kGainRampSamples;
+        }
+        else
+        {
+            currentGain  = target;
+            gainRampLeft = 0;
+        }
+    }
+
     updateDerived();
 
     // Eine laufende Voice, die durch die neuen Einstellungen stumm oder
@@ -270,6 +286,10 @@ void SampleVoice::startAt (juce::int64 outputSamplePosition)
 
     elapsed = 0;
 
+    // Neustart: direkt aufs Ziel (kein Einblenden der Transiente).
+    currentGain  = voiceSettings.gainLinear;
+    gainRampLeft = 0;
+
     // updateDerived() hat startDelaySamples aus `positionSeconds` gesetzt; der
     // Trigger-Zeitpunkt kommt additiv dazu (in der Regel 0).
     startDelaySamples += juce::jmax ((juce::int64) 0, outputSamplePosition);
@@ -285,7 +305,7 @@ void SampleVoice::reset()
 
 float SampleVoice::gainForSample (double timeInVoice, juce::int64 sampleInVoice) const noexcept
 {
-    auto gain = voiceSettings.gainLinear;
+    auto gain = currentGain;
 
     // --- Einblenden --------------------------------------------------------
     auto fadeInFactor = 1.0f;
@@ -364,6 +384,14 @@ void SampleVoice::renderNextBlock (juce::AudioBuffer<float>& target, int startSa
     for (int n = 0; n < samples; ++n)
     {
         const auto local = elapsed + (juce::int64) n;
+
+        if (gainRampLeft > 0)
+        {
+            currentGain += gainStep;
+
+            if (--gainRampLeft == 0)
+                currentGain = voiceSettings.gainLinear;
+        }
 
         // Position verschiebt den Start auf der Kick-Zeitachse.
         if (local < startDelaySamples)

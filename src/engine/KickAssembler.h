@@ -87,6 +87,12 @@ public:
                             bool refreshPreRender = true);
 
     /**
+     * Wirksame Voice-Einstellungen eines geladenen Slots (Trim-Ende-Regel angewandt),
+     * ohne den Renderer anzufassen. `false`, wenn der Slot nicht geladen ist.
+     */
+    bool effectiveSettingsForSlot (int slot, const KickState& state, VoiceSettings& out) const;
+
+    /**
      * Wie oft der Cache seit dem Start wirklich per WSOLA gerendert hat
      * (Diagnose/Test, H1: ein Reglerzug darf nicht je Schritt rendern).
      */

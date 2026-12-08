@@ -905,3 +905,57 @@ TEST_CASE ("KICK-Seite: Automations-Listener loest nach einem Reglerzug keinen z
     CHECK (proc.getPreRenderRenderCount() == rendersAtStart + 1);
     CHECK (proc.getCaptureStateCount() == captureAfterDrag);
 }
+
+// Billige Parameter (Vol): ein SlotCard-Zug schreibt selbst; der Timer darf nichts nachziehen,
+// nichts rendern und keinen Zustand lesen.
+TEST_CASE ("KICK-Seite: Vol-Zug loest keine zusaetzliche Automations-Arbeit aus",
+           "[ui][kickpage]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 128);
+
+    juce::String error;
+    REQUIRE (proc.setSlotSample (0, writeTestSample ("kick-drag-vol.wav", 0.5), error));
+
+    KickPage page (proc);
+    page.syncFromProcessor();
+
+    auto* card = page.getSlotCard (0);
+    REQUIRE (card != nullptr);
+    auto* volSlider = dynamic_cast<juce::Slider*> (card->findChildWithID ("l0_vol"));
+    REQUIRE (volSlider != nullptr);
+    const auto* volDesc = ParameterRegistry::get().find ("l0_vol");
+    REQUIRE (volDesc != nullptr);
+
+    const auto rendersAtStart = proc.getPreRenderRenderCount();
+
+    volSlider->onDragStart();
+
+    for (int i = 1; i <= 20; ++i)
+    {
+        volSlider->setValue ((double) volDesc->toNormalised (-3.0f * (float) i / 20.0f),
+                             juce::sendNotificationSync);
+        proc.keyTrackTick();
+    }
+
+    const auto captureDuringDrag = proc.getCaptureStateCount();
+
+    for (int i = 0; i < 10; ++i)
+        proc.keyTrackTick();
+
+    CHECK (proc.getCaptureStateCount() == captureDuringDrag);
+    CHECK (proc.getPreRenderRenderCount() == rendersAtStart);
+
+    volSlider->onDragEnd();
+    const auto captureAfterEnd = proc.getCaptureStateCount();
+
+    for (int i = 0; i < 10; ++i)
+        proc.keyTrackTick();
+
+    CHECK (proc.getCaptureStateCount() == captureAfterEnd);
+    CHECK (proc.getPreRenderRenderCount() == rendersAtStart);
+    CHECK_THAT ((double) proc.getSlotVoiceSettings (0).gainLinear,
+                WithinAbs (std::pow (10.0, -3.0 / 20.0), 2.0e-3));
+}

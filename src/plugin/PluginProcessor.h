@@ -527,6 +527,19 @@ private:
      */
     void consumeSlotAutomation();
 
+    /**
+     * Billige Slot-Automation (alles ausser Pitch/Stretch): liest die Parameter des Slots
+     * (kein `captureState()`, kein Rendering) und legt die wirksamen Felder in den
+     * Briefkasten; der Audio-Thread uebernimmt sie am Blockanfang. Nur Message-Thread.
+     */
+    void publishCheapSlotSettings (int slot);
+
+    /** Legt die billigen Felder der aktuellen Voice-Einstellungen ab (nach direktem Schreiben). */
+    void republishCheapFromRenderer (int slot);
+
+    /** Uebernimmt alle ausstehenden Briefkasten-Eintraege in den Renderer (Audio-Thread oder unter Suspend). */
+    void drainCheapSlotSettings() noexcept;
+
     /** true auf dem Message-Thread (oder ohne MessageManager: Offline/Tests). */
     static bool isKeyTrackThread() noexcept;
 
@@ -621,6 +634,57 @@ private:
      */
     std::atomic<std::uint32_t> slotAutomationDirty { 0 };
     std::array<std::atomic<std::uint32_t>, (size_t) KickState::kNumSlots> slotAutomationSeq {};
+
+    /** Billige Voice-Felder (alles ausser Pitch/Stretch/Modus), die per Briefkasten zum Audio-Thread gehen. */
+    struct CheapSlotFields
+    {
+        double   positionSeconds   = 0.0;
+        double   trimStartSeconds  = 0.0;
+        double   trimEndSeconds    = 0.0;
+        FadeSpec fadeIn;
+        FadeSpec fadeOut;
+        float    gainLinear = 1.0f;
+        bool     mute = false;
+        bool     solo = false;
+    };
+
+    /** Einzelner Schreiber (Message-Thread), einzelner Leser (Audio-Thread): Dreifachpuffer, sperrfrei, ohne Allokation. */
+    struct CheapMailbox
+    {
+        void publish (const CheapSlotFields& value) noexcept
+        {
+            buffers[(size_t) writeIndex] = value;
+            const int old = middle.exchange (writeIndex | kFresh, std::memory_order_acq_rel);
+            writeIndex = old & 3;
+        }
+
+        bool fetch (CheapSlotFields& out) noexcept
+        {
+            if ((middle.load (std::memory_order_acquire) & kFresh) == 0)
+                return false;
+
+            const int old = middle.exchange (readIndex, std::memory_order_acq_rel);
+            readIndex = old & 3;
+            out = buffers[(size_t) readIndex];
+            return true;
+        }
+
+    private:
+        static constexpr int kFresh = 4;
+        std::array<CheapSlotFields, 3> buffers {};
+        int writeIndex = 0;
+        int readIndex  = 1;
+        std::atomic<int> middle { 2 };
+    };
+
+    /** `parameterChanged()` setzt das Bit (jeder Thread); der Timer legt dann im Briefkasten ab. */
+    std::atomic<std::uint32_t> cheapAutomationDirty { 0 };
+    /** Briefkasten hat Neues (Message-Thread setzt, Audio-Thread/Drain loescht). */
+    std::atomic<std::uint32_t> cheapPending { 0 };
+    std::array<CheapMailbox, (size_t) KickState::kNumSlots> cheapMailboxes;
+    /** Zaehlt `processBlock()`-Aufrufe: unveraendert zwischen zwei Ticks = Audio steht. */
+    std::atomic<std::uint32_t> audioBlockCounter { 0 };
+    std::uint32_t lastSeenAudioBlocks = 0;   ///< Message-Thread
 
     struct SlotAutomationDebounce
     {

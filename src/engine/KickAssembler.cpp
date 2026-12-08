@@ -290,8 +290,7 @@ void KickAssembler::clearSlot (int slot, KickRenderer& renderer)
     envelopes[(size_t) slot] = {};
 }
 
-bool KickAssembler::applySlotSettings (int slot, const KickState& state, KickRenderer& renderer,
-                                       bool refreshPreRender)
+bool KickAssembler::effectiveSettingsForSlot (int slot, const KickState& state, VoiceSettings& out) const
 {
     if (! juce::isPositiveAndBelow (slot, KickState::kNumSlots))
         return false;
@@ -300,13 +299,22 @@ bool KickAssembler::applySlotSettings (int slot, const KickState& state, KickRen
         return false;
 
     const auto length = slotLengthSeconds (slot);
-    const auto settings = voiceSettingsForSlot (state, slot, length);
+    out = voiceSettingsForSlot (state, slot, length);
 
     // Trim-Ende 0 heisst "bis zum Ende" — dieselbe Regel wie beim Laden.
-    auto effective = settings;
+    if (out.trimEndSeconds <= out.trimStartSeconds)
+        out.trimEndSeconds = length;
 
-    if (effective.trimEndSeconds <= effective.trimStartSeconds)
-        effective.trimEndSeconds = length;
+    return true;
+}
+
+bool KickAssembler::applySlotSettings (int slot, const KickState& state, KickRenderer& renderer,
+                                       bool refreshPreRender)
+{
+    VoiceSettings effective;
+
+    if (! effectiveSettingsForSlot (slot, state, effective))
+        return false;
 
     renderer.setSlotSettings (slot, effective);
 

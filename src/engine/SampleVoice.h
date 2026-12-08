@@ -113,6 +113,7 @@ class SampleVoice
 public:
     /** Mindestlaenge der Ein-/Ausblendrampe gegen Klicks, in Samples. */
     static constexpr int kDeclickSamples = 32;
+    static constexpr int kGainRampSamples = 32;   ///< Rampe, wenn `gainLinear` waehrend der Wiedergabe wechselt
 
     /** Hoechste Kanalzahl, die die Voice bedient (Quelle und Ziel). */
     static constexpr int kMaxChannels = 2;
@@ -230,6 +231,12 @@ private:
     // --- Laufzeit ----------------------------------------------------------
     juce::int64 elapsed = 0;      ///< Ausgabe-Samples seit startAt()
     bool        active  = false;  ///< wird gerade wiedergegeben
+
+    // Pegel-Glaettung: laeuft der Pegel waehrend der Wiedergabe auf einen neuen Wert,
+    // rampt `currentGain` linear (kein Zipper). Beim Start springt er direkt aufs Ziel.
+    float currentGain    = 1.0f;
+    float gainStep       = 0.0f;
+    int   gainRampLeft   = 0;
 
     // --- Erweiterungspunkt B-42/B-43 (Pitch/Stretch) -----------------------
     // `pitchRatio`/`stretchRatio` wirken ausschliesslich in updateDerived() auf

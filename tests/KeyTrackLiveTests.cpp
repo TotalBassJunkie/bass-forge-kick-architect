@@ -867,3 +867,162 @@ TEST_CASE ("KeyTrack Automation: eine endlose Fahrt wird spaetestens nach der Ma
     REQUIRE (applied >= 1);
     REQUIRE (applied <= 3);   // ~alle 15 Ticks, nicht je Tick
 }
+
+// ---------------------------------------------------------------------------
+// Host-Automation der billigen Slot-Parameter (Vol, Mute, Trim, Fades, ...)
+// ---------------------------------------------------------------------------
+namespace
+{
+    void runEmptyBlock (PluginProcessor& proc)
+    {
+        juce::AudioBuffer<float> buffer (2, 512);
+        buffer.clear();
+        juce::MidiBuffer midi;
+        proc.processBlock (buffer, midi);
+    }
+}
+
+TEST_CASE ("Slot-Automation: lN_vol erreicht die Voice nach einem Tick, ohne Rendering und ohne captureState",
+           "[keytrack][live][automation]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 512);
+    setUpTrackedC (proc, 0, false);
+
+    REQUIRE_THAT (proc.getSlotVoiceSettings (0).gainLinear, WithinAbs (1.0, 1.0e-4));
+
+    const auto rendersBefore = proc.getPreRenderRenderCount();
+    const auto captureBefore = proc.getCaptureStateCount();
+
+    automateFromThread (proc, "l0_vol", -12.0f);
+    proc.keyTrackTick();   // Audio steht (keine Bloecke): der Tick uebernimmt selbst
+
+    REQUIRE_THAT (proc.getSlotVoiceSettings (0).gainLinear,
+                  WithinAbs (std::pow (10.0, -12.0 / 20.0), 1.0e-3));
+    REQUIRE (proc.getPreRenderRenderCount() == rendersBefore);
+    REQUIRE (proc.getCaptureStateCount() == captureBefore);
+
+    // Jeder weitere Wert wirkt wieder im naechsten Tick (kein Entprellen).
+    automateFromThread (proc, "l0_vol", -6.0f);
+    proc.keyTrackTick();
+    REQUIRE_THAT (proc.getSlotVoiceSettings (0).gainLinear,
+                  WithinAbs (std::pow (10.0, -6.0 / 20.0), 1.0e-3));
+    REQUIRE (proc.getPreRenderRenderCount() == rendersBefore);
+    REQUIRE (proc.getCaptureStateCount() == captureBefore);
+}
+
+TEST_CASE ("Slot-Automation: laeuft das Audio, uebernimmt der Audio-Thread am Blockanfang (kein Suspend)",
+           "[keytrack][live][automation]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 512);
+    setUpTrackedC (proc, 0, false);
+
+    runEmptyBlock (proc);   // Audio laeuft
+
+    automateFromThread (proc, "l0_vol", -20.0f);
+    proc.keyTrackTick();    // legt nur im Briefkasten ab
+
+    REQUIRE_THAT (proc.getSlotVoiceSettings (0).gainLinear, WithinAbs (1.0, 1.0e-4));
+    REQUIRE_FALSE (proc.isSuspended());
+
+    runEmptyBlock (proc);   // Blockanfang uebernimmt
+
+    REQUIRE_THAT (proc.getSlotVoiceSettings (0).gainLinear,
+                  WithinAbs (std::pow (10.0, -20.0 / 20.0), 1.0e-3));
+}
+
+TEST_CASE ("Slot-Automation: Mute, Fade-In und Trim werden uebernommen",
+           "[keytrack][live][automation]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 512);
+    setUpTrackedC (proc, 0, false);
+
+    REQUIRE_FALSE (proc.getSlotVoiceSettings (0).mute);
+    const auto rendersBefore = proc.getPreRenderRenderCount();
+    const auto captureBefore = proc.getCaptureStateCount();
+
+    automateFromThread (proc, "l0_mute", 1.0f);
+    automateFromThread (proc, "l0_fadein", 40.0f);
+    automateFromThread (proc, "l0_trimstart", 20.0f);
+    proc.keyTrackTick();
+
+    const auto& v = proc.getSlotVoiceSettings (0);
+    REQUIRE (v.mute);
+    REQUIRE (v.fadeIn.lengthSeconds > 0.0);
+    REQUIRE (v.trimStartSeconds > 0.0);
+    REQUIRE (proc.getPreRenderRenderCount() == rendersBefore);
+    REQUIRE (proc.getCaptureStateCount() == captureBefore);
+}
+
+TEST_CASE ("Slot-Automation: veralteter Briefkasten-Eintrag ueberholt kein spaeteres direktes Schreiben",
+           "[keytrack][live][automation]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 512);
+    setUpTrackedC (proc, 0, false);
+
+    runEmptyBlock (proc);
+
+    automateFromThread (proc, "l0_vol", -20.0f);
+    proc.keyTrackTick();                 // im Briefkasten, Audio hat noch nicht uebernommen
+    proc.applySlotSettings (0);          // UI-Weg schreibt direkt (gleicher Parameterstand)
+    runEmptyBlock (proc);
+
+    REQUIRE_THAT (proc.getSlotVoiceSettings (0).gainLinear,
+                  WithinAbs (std::pow (10.0, -20.0 / 20.0), 1.0e-3));
+}
+
+TEST_CASE ("Slot-Automation: offener Eintrag ueberholt kein neu geladenes Sample (Trim-Ende)",
+           "[keytrack][live][automation]")
+{
+    JuceGuiScope gui;
+
+    PluginProcessor proc;
+    proc.prepareToPlay (48000.0, 512);
+    setUpTrackedC (proc, 0, false);   // 0,5 s
+
+    REQUIRE_THAT (proc.getSlotVoiceSettings (0).trimEndSeconds, WithinAbs (0.5, 0.01));
+
+    runEmptyBlock (proc);   // Audio laeuft: der Tick legt nur im Briefkasten ab
+
+    automateFromThread (proc, "l0_vol", -6.0f);
+    proc.keyTrackTick();    // Eintrag mit Trim-Ende = alte Laenge steht aus
+
+    // Neues, doppelt so langes Sample, noch bevor ein Block den Eintrag uebernimmt.
+    const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                         .getChildFile ("bfka-keytrack-live-tests");
+    dir.createDirectory();
+    const auto longFile = dir.getChildFile ("long-1s.wav");
+    longFile.deleteFile();
+    {
+        juce::AudioBuffer<float> buffer (1, 48000);
+
+        for (int i = 0; i < 48000; ++i)
+            buffer.setSample (0, i, 0.25f * std::sin (0.05f * (float) i));
+
+        std::unique_ptr<juce::FileOutputStream> stream (longFile.createOutputStream());
+        REQUIRE (stream != nullptr);
+        juce::WavAudioFormat format;
+        std::unique_ptr<juce::AudioFormatWriter> writer (format.createWriterFor (stream.get(), 48000.0, 1, 16, {}, 0));
+        REQUIRE (writer != nullptr);
+        stream.release();
+        REQUIRE (writer->writeFromAudioSampleBuffer (buffer, 0, 48000));
+    }
+
+    juce::String error;
+    REQUIRE (proc.setSlotSample (0, longFile, error));
+
+    runEmptyBlock (proc);   // der Blockanfang darf keinen veralteten Eintrag mehr anwenden
+
+    REQUIRE_THAT (proc.getSlotVoiceSettings (0).trimEndSeconds, WithinAbs (1.0, 0.01));
+}

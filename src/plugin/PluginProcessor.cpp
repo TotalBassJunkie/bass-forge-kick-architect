@@ -49,11 +49,9 @@ PluginProcessor::PluginProcessor()
             apvts.addParameterListener (FxParamBridge::parameterId (slot, proxy), this);
 
     // N2: Host-Automation von Pitch/Stretch je Slot (nur Merker, siehe `parameterChanged()`).
-    for (int slot = 0; slot < KickState::kNumSlots; ++slot)
-    {
-        apvts.addParameterListener ("l" + juce::String (slot) + "_pitch", this);
-        apvts.addParameterListener ("l" + juce::String (slot) + "_stretch", this);
-    }
+    for (const auto& d : registry.all())
+        if (d.domain == ParamDomain::slot)
+            apvts.addParameterListener (d.id, this);
 
     // N2 (KEY TRACK): der Timer laeuft immer (Tick ist ohne KEY-TRACK-Slots fast leer),
     // damit auch Zustaende, die ein Host von einem anderen Thread einspielt, ihr
@@ -77,11 +75,9 @@ PluginProcessor::~PluginProcessor()
         for (int proxy = 0; proxy < FxParamBridge::kNumProxies; ++proxy)
             apvts.removeParameterListener (FxParamBridge::parameterId (slot, proxy), this);
 
-    for (int slot = 0; slot < KickState::kNumSlots; ++slot)
-    {
-        apvts.removeParameterListener ("l" + juce::String (slot) + "_pitch", this);
-        apvts.removeParameterListener ("l" + juce::String (slot) + "_stretch", this);
-    }
+    for (const auto& d : registry.all())
+        if (d.domain == ParamDomain::slot)
+            apvts.removeParameterListener (d.id, this);
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout PluginProcessor::createLayout()
@@ -339,6 +335,10 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         ~BlockScope() { handoff.leaveBlock(); }
         KeyPlanHandoff& handoff;
     } blockScope (renderer.keyTrackHandoff());
+
+    // Slot-Automation (billige Parameter): am Blockanfang uebernehmen, sperrfrei.
+    audioBlockCounter.fetch_add (1, std::memory_order_relaxed);
+    drainCheapSlotSettings();
 
     // Nur den Ausgangsbus beschreiben. Mit aktivem Sidechain traegt `buffer`
     // vorne die Eingangs- und danach die Ausgangskanaele; ein `clear()` auf dem
@@ -598,6 +598,11 @@ bool PluginProcessor::setSlotSample (int slot, const juce::File& file, juce::Str
     // K1a: Puffer tauschen, waehrend die Voice sie lesen kann.
     ScopedAudioSuspend suspend (*this);
 
+    // Ein offener Automations-Eintrag gehoert noch zum alten Sample (Trim-Ende = alte Laenge):
+    // erst uebernehmen, dann laedt das neue Sample seine eigenen Einstellungen.
+    cheapAutomationDirty.fetch_and (~((std::uint32_t) 1 << slot), std::memory_order_acq_rel);
+    drainCheapSlotSettings();
+
     SampleRef ref;
     ref.fileName = file.getFileName();
     ref.absPath  = file.getFullPathName();
@@ -620,8 +625,11 @@ bool PluginProcessor::setSlotSample (int slot, const juce::File& file, juce::Str
         error = warnings.isEmpty() ? "Sample konnte nicht geladen werden: " + ref.fileName
                                    : warnings.joinIntoString ("; ");
         log::w ("setSlotSample(" + juce::String (slot) + "): " + error);
+        republishCheapFromRenderer (slot);
         return false;
     }
+
+    republishCheapFromRenderer (slot);   // Briefkasten auf den Stand des neuen Samples
 
     // N2 (KEY TRACK, Phase 1): Grundton des neuen Samples erkennen und im
     // Zustand ablegen. Die Erkennung wertet nur die ersten 0,5 s aus (Goertzel
@@ -644,11 +652,15 @@ void PluginProcessor::clearSlotSample (int slot)
     // K1a: der Slot-Puffer wird freigegeben, waehrend die Voice ihn lesen kann.
     ScopedAudioSuspend suspend (*this);
 
+    cheapAutomationDirty.fetch_and (~((std::uint32_t) 1 << slot), std::memory_order_acq_rel);
+    drainCheapSlotSettings();
+
     auto state = captureState();
     state.clearSample (slot);
     extraState = state.toValueTree();
 
     assembler.clearSlot (slot, renderer);
+    republishCheapFromRenderer (slot);
 
     rebuildKeyTrackPlans (true);
 }
@@ -664,10 +676,13 @@ void PluginProcessor::applySlotSettings (int slot)
     // Dieser Aufruf deckt eine ausstehende Automation des Slots ab (vor dem Lesen loeschen:
     // ein spaeterer Wert setzt das Bit neu).
     slotAutomationDirty.fetch_and (~((std::uint32_t) 1 << slot), std::memory_order_acq_rel);
+    cheapAutomationDirty.fetch_and (~((std::uint32_t) 1 << slot), std::memory_order_acq_rel);
+    drainCheapSlotSettings();   // unter Suspend: nichts Aelteres darf das neue Schreiben ueberholen
 
     // Der Zustand traegt die Parameterwerte (APVTS ist die Wahrheit).
     const auto state = captureState();
     assembler.applySlotSettings (slot, state, renderer);
+    republishCheapFromRenderer (slot);
 
     // N2: Das war der abschliessende Aufruf nach einem Reglerzug (oder Wechsel von
     // Stretch-Modus/Slot-Parametern): die Voice steht wieder auf der Basis (ohne
@@ -696,9 +711,12 @@ void PluginProcessor::applySlotSettingsLive (int slot)
 
     // Die UI fuehrt diesen Slot gerade: kein zusaetzlicher Automations-Durchlauf.
     slotAutomationDirty.fetch_and (~((std::uint32_t) 1 << slot), std::memory_order_acq_rel);
+    cheapAutomationDirty.fetch_and (~((std::uint32_t) 1 << slot), std::memory_order_acq_rel);
 
     ScopedAudioSuspend suspend (*this);
+    drainCheapSlotSettings();
     assembler.applySlotSettings (slot, light, renderer, false);
+    republishCheapFromRenderer (slot);
 }
 
 void PluginProcessor::applyAllSlotSettings()
@@ -706,11 +724,16 @@ void PluginProcessor::applyAllSlotSettings()
     ScopedAudioSuspend suspend (*this);
 
     slotAutomationDirty.store (0, std::memory_order_release);
+    cheapAutomationDirty.store (0, std::memory_order_release);
+    drainCheapSlotSettings();
 
     const auto state = captureState();
 
     for (int slot = 0; slot < KickState::kNumSlots; ++slot)
+    {
         assembler.applySlotSettings (slot, state, renderer);
+        republishCheapFromRenderer (slot);
+    }
 
     rebuildKeyTrackPlans (false, &state);
 }
@@ -1109,8 +1132,111 @@ void PluginProcessor::keyTrackTick()
     }
 }
 
+void PluginProcessor::publishCheapSlotSettings (int slot)
+{
+    jassert (isKeyTrackThread());   // Briefkasten: einziger Schreiber ist der Message-Thread
+
+    // Nur die Parameter dieses Slots lesen (wie `applySlotSettingsLive`), kein captureState.
+    KickState light;
+    const auto prefix = "l" + juce::String (slot) + "_";
+
+    for (const auto& d : ParameterRegistry::get().all())
+        if (d.id.startsWith (prefix))
+            if (auto* p = apvts.getRawParameterValue (d.id))
+                light.setParam (d.id, p->load());
+
+    VoiceSettings effective;
+
+    if (! assembler.effectiveSettingsForSlot (slot, light, effective))
+        return;
+
+    CheapSlotFields f;
+    f.positionSeconds  = effective.positionSeconds;
+    f.trimStartSeconds = effective.trimStartSeconds;
+    f.trimEndSeconds   = effective.trimEndSeconds;
+    f.fadeIn           = effective.fadeIn;
+    f.fadeOut          = effective.fadeOut;
+    f.gainLinear       = effective.gainLinear;
+    f.mute             = effective.mute;
+    f.solo             = effective.solo;
+
+    cheapMailboxes[(size_t) slot].publish (f);
+    cheapPending.fetch_or ((std::uint32_t) 1 << slot, std::memory_order_release);
+}
+
+void PluginProcessor::republishCheapFromRenderer (int slot)
+{
+    if (! juce::isPositiveAndBelow (slot, KickState::kNumSlots))
+        return;
+
+    const auto& v = renderer.slotSettings (slot);
+
+    CheapSlotFields f;
+    f.positionSeconds  = v.positionSeconds;
+    f.trimStartSeconds = v.trimStartSeconds;
+    f.trimEndSeconds   = v.trimEndSeconds;
+    f.fadeIn           = v.fadeIn;
+    f.fadeOut          = v.fadeOut;
+    f.gainLinear       = v.gainLinear;
+    f.mute             = v.mute;
+    f.solo             = v.solo;
+
+    // Nichts mehr ausstehend: wer direkt geschrieben hat, hat den neuesten Stand schon im Renderer.
+    // Das Ablegen haelt den Briefkasten nur konsistent (kein veralteter Eintrag spaeter).
+    cheapMailboxes[(size_t) slot].publish (f);
+    cheapPending.fetch_or ((std::uint32_t) 1 << slot, std::memory_order_release);
+}
+
+void PluginProcessor::drainCheapSlotSettings() noexcept
+{
+    auto mask = cheapPending.exchange (0, std::memory_order_acq_rel);
+
+    for (int slot = 0; mask != 0 && slot < KickState::kNumSlots; ++slot, mask >>= 1)
+    {
+        if ((mask & 1u) == 0)
+            continue;
+
+        CheapSlotFields f;
+
+        if (! cheapMailboxes[(size_t) slot].fetch (f))
+            continue;
+
+        auto settings = renderer.slotSettings (slot);
+        settings.positionSeconds  = f.positionSeconds;
+        settings.trimStartSeconds = f.trimStartSeconds;
+        settings.trimEndSeconds   = f.trimEndSeconds;
+        settings.fadeIn           = f.fadeIn;
+        settings.fadeOut          = f.fadeOut;
+        settings.gainLinear       = f.gainLinear;
+        settings.mute             = f.mute;
+        settings.solo             = f.solo;
+        renderer.setSlotSettings (slot, settings);
+    }
+}
+
 void PluginProcessor::consumeSlotAutomation()
 {
+    // Billige Parameter: ohne Entprellen, jeder Tick. Kein captureState, kein Rendering,
+    // kein Suspend im Normalbetrieb (der Audio-Thread uebernimmt am Blockanfang).
+    {
+        auto cheap = cheapAutomationDirty.exchange (0, std::memory_order_acq_rel);
+
+        for (int slot = 0; cheap != 0 && slot < KickState::kNumSlots; ++slot, cheap >>= 1)
+            if ((cheap & 1u) != 0)
+                publishCheapSlotSettings (slot);
+
+        // Steht das Audio (keine Bloecke seit dem letzten Tick), selbst uebernehmen: kein Gap moeglich.
+        const auto blocks = audioBlockCounter.load (std::memory_order_relaxed);
+        const bool audioIdle = (blocks == lastSeenAudioBlocks);
+        lastSeenAudioBlocks = blocks;
+
+        if (audioIdle && cheapPending.load (std::memory_order_acquire) != 0)
+        {
+            ScopedAudioSuspend suspend (*this);
+            drainCheapSlotSettings();
+        }
+    }
+
     // ~150 ms (5 Ticks bei 30 Hz) ohne neuen Wert -> anwenden; spaetestens nach ~500 ms
     // auch mitten in einer laufenden Fahrt, damit lange Automationsspuren nachgefuehrt werden.
     constexpr int kStableTicks = 5;
@@ -1517,9 +1643,9 @@ KickState PluginProcessor::captureState() const
 // ---------------------------------------------------------------------------
 void PluginProcessor::parameterChanged (const juce::String& parameterID, float newValue)
 {
-    // Slot-Automation `l<N>_pitch` / `l<N>_stretch`: nur Merker setzen (Audio-Thread-tauglich,
+    // Slot-Automation `l<N>_*`: nur Merker setzen (Audio-Thread-tauglich,
     // keine Allokation, keine Arbeit); der Timer entprellt und wendet an.
-    if (parameterID.length() >= 8 && parameterID[0] == 'l')
+    if (parameterID.length() >= 5 && parameterID[0] == 'l')
     {
         int pos  = 1;
         int slot = 0;
@@ -1531,11 +1657,17 @@ void PluginProcessor::parameterChanged (const juce::String& parameterID, float n
         }
 
         if (pos > 1 && pos < parameterID.length() && parameterID[pos] == '_'
-            && juce::isPositiveAndBelow (slot, KickState::kNumSlots)
-            && (parameterID.endsWith ("_pitch") || parameterID.endsWith ("_stretch")))
+            && juce::isPositiveAndBelow (slot, KickState::kNumSlots))
         {
-            slotAutomationSeq[(size_t) slot].fetch_add (1, std::memory_order_relaxed);
-            slotAutomationDirty.fetch_or ((std::uint32_t) 1 << slot, std::memory_order_acq_rel);
+            if (parameterID.endsWith ("_pitch") || parameterID.endsWith ("_stretch"))
+            {
+                slotAutomationSeq[(size_t) slot].fetch_add (1, std::memory_order_relaxed);
+                slotAutomationDirty.fetch_or ((std::uint32_t) 1 << slot, std::memory_order_acq_rel);
+            }
+            else
+            {
+                cheapAutomationDirty.fetch_or ((std::uint32_t) 1 << slot, std::memory_order_acq_rel);
+            }
         }
 
         return;
@@ -1696,6 +1828,8 @@ void PluginProcessor::applyState (const KickState& state)
 
     // Die Parameter oben haben die Automations-Merker gesetzt; der Umbau unten deckt sie ab.
     slotAutomationDirty.store (0, std::memory_order_release);
+    cheapAutomationDirty.store (0, std::memory_order_release);
+    drainCheapSlotSettings();   // Suspend aktiv; loadFromState schreibt die Voices direkt
 
     // Der komplette Zustand inklusive `<FxChain>`; danach die Engine bauen.
     extraState = state.toValueTree();
@@ -1713,6 +1847,9 @@ void PluginProcessor::applyState (const KickState& state)
 
         for (const auto& warning : warnings)
             log::d ("applyState: " + warning);
+
+        for (int slot = 0; slot < KickState::kNumSlots; ++slot)
+            republishCheapFromRenderer (slot);   // geladene Slots: Stand des neuen Samples
     }
 
     // N2: Zustand ersetzt (Preset, Undo, Recall) -> KEY-TRACK-Plaene neu.
